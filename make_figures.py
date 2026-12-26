@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
 Single entry point to reproduce the key figures of Carr et al. 2023
-(plus the Pandya et al. 2023 turbulence extension and a cosmic-ray extension).
+(plus a turbulent-CGM extension and a cosmic-ray extension).
 
 Usage
 -----
@@ -19,16 +19,16 @@ Model variants (--model)
 ------------------------
     baseline    the Carr+23 equations as published (default)
     hybrid      baseline with an ISM metal reservoir
-    pandya      hybrid with thermal + turbulent CGM energy
-    pandya-ts   pandya with NFW free-fall time and dissipation in t_cool
-    turbcr      pandya + cosmic-ray energy reservoir
+    turb        hybrid with thermal + turbulent CGM energy
+    turb-ts     turb with NFW free-fall time and dissipation in t_cool
+    turbcr      turb + cosmic-ray energy reservoir
 
 Examples
 --------
     python make_figures.py fig3 --model baseline
-    python make_figures.py fig2 --model pandya --eta-E 0.3
+    python make_figures.py fig2 --model turb --eta-E 0.3
     python make_figures.py fig6 --out myplots/
-    python make_figures.py all  --model pandya
+    python make_figures.py all  --model turb
 """
 import argparse
 import os
@@ -39,7 +39,7 @@ from figures._common import MODELS, resolve_loadings
 
 def build_parser():
     p = argparse.ArgumentParser(
-        description="Reproduce key figures of Carr et al. 2023 (+ Pandya turbulence).",
+        description="Reproduce key figures of Carr et al. 2023 (+ turbulence).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     choices = [*list(FIGURES), "all"]
     p.add_argument("figure", choices=choices,

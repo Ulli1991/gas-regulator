@@ -43,7 +43,7 @@ CASES = [(m, ts) for m in MODELS for ts in (False, True)]
 
 
 def evaluate(model, z, s, M0, theta, use_ts=False, cooling="simple"):
-    f = P.fluxes(z, s, M0, theta, model=model, use_pandya_ts=use_ts, cooling=cooling)
+    f = P.fluxes(z, s, M0, theta, model=model, use_nfw_ts=use_ts, cooling=cooling)
     f = {k: float(v) for k, v in f.items()}
     d = {k: float(v) for k, v in P.derivatives(f, theta, model).items()}
     return f, d
@@ -139,7 +139,7 @@ def test_metal_fluxes_carry_the_metallicity_of_their_source(model):
         assert abs(d["M_Z_ISM"] - ism) < 1e-11 * scale
 
 
-@pytest.mark.parametrize("model", ["pandya", "turbcr"])
+@pytest.mark.parametrize("model", ["turb", "turbcr"])
 def test_dissipation_moves_kinetic_energy_to_heat(model):
     """Edot_diss = E_kin v_turb / R_turb with v_turb = sqrt(2 E_kin / M_CGM); it
     leaves E_kin and enters E_th, and the wind and accretion energy split by
@@ -271,8 +271,8 @@ def test_net_heating_is_clipped_to_zero():
     assert got == 0.0
 
 
-@pytest.mark.parametrize("model", ["pandya", "turbcr"])
-def test_pandya_timescales(model):
+@pytest.mark.parametrize("model", ["turb", "turbcr"])
+def test_nfw_timescales(model):
     """t_ff,eff = (R_max / V_max) sqrt(1 + (v_turb^2 + v_CR^2) / V_max^2) and
     t_cool = E_th / (Edot_cool - Edot_diss) (Pandya+23 eqs 27-28)."""
     theta = theta_of(c_NFW=12.0, Lambda_norm=1e-20)
@@ -335,6 +335,6 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
         with jax.disable_jit():
             got = np.asarray(model_mod._vector_field(
                 float(age_of_z(z)), y, (theta, M0, e_unit), model=model,
-                use_pandya_ts=use_ts, cooling="simple", cooling_table=None))
+                use_nfw_ts=use_ts, cooling="simple", cooling_table=None))
         want = np.array([d[k] / unit[k] for k in keys])
         np.testing.assert_allclose(got, want, rtol=1e-8)

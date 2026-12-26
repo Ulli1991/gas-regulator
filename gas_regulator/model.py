@@ -61,10 +61,10 @@ def _unpack(y, model, e_unit):
     return s
 
 
-def _vector_field(t, y, args, *, model, use_pandya_ts, cooling, cooling_table):
+def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table):
     theta, M_halo_z0, e_unit = args
     s = floor_state(_unpack(y, model, e_unit))
-    f = fluxes(z_of_t(t), s, M_halo_z0, theta, model=model, use_pandya_ts=use_pandya_ts,
+    f = fluxes(z_of_t(t), s, M_halo_z0, theta, model=model, use_nfw_ts=use_nfw_ts,
                cooling=cooling, cooling_table=cooling_table)
     d = derivatives(f, theta, model)
     units = _units(model, e_unit)
@@ -72,7 +72,7 @@ def _vector_field(t, y, args, *, model, use_pandya_ts, cooling, cooling_table):
 
 
 def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
-           model, use_pandya_ts, cooling, cooling_table, max_steps):
+           model, use_nfw_ts, cooling, cooling_table, max_steps):
     s0 = initial_state(M_halo_init, z_start, theta)
     # energies are evolved in units of the initial specific virial energy times Msun,
     # so every non-zero component starts at >~ 1 and one atol serves them all
@@ -82,7 +82,7 @@ def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
     y0 = jnp.stack([s0[k] / units[k] for k in STATE_KEYS[model]])
 
     def vf(t, y, args):
-        return _vector_field(t, y, args, model=model, use_pandya_ts=use_pandya_ts,
+        return _vector_field(t, y, args, model=model, use_nfw_ts=use_nfw_ts,
                              cooling=cooling, cooling_table=cooling_table)
 
     ts = age_of_z(save_z)
@@ -97,10 +97,10 @@ def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
 
 
 @cache
-def _compiled(model, use_pandya_ts, cooling, cooling_table, max_steps, batched):
+def _compiled(model, use_nfw_ts, cooling, cooling_table, max_steps, batched):
     def fn(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax):
         return _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax,
-                      model=model, use_pandya_ts=use_pandya_ts, cooling=cooling,
+                      model=model, use_nfw_ts=use_nfw_ts, cooling=cooling,
                       cooling_table=cooling_table, max_steps=max_steps)
     if batched:
         fn = jax.vmap(fn, in_axes=(0, 0, None, None, None, None, None, None))

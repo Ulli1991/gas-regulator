@@ -6,16 +6,16 @@ baseline  Carr+23 as published: thermal CGM, metals by their Eq. 20 (no ISM meta
         reservoir; the CGM receives eta_Z y_SN SFR directly).
 hybrid  Carr+23 masses and energy with an ISM metal reservoir: a share eta_Z of the
         yield goes to the CGM, the rest to the ISM, and winds carry ISM metals.
-pandya  hybrid with the CGM energy split into thermal and turbulent parts
+turb    hybrid with the CGM energy split into thermal and turbulent parts
         (inspired by, but not identical to, Pandya+23).
-turbcr  pandya plus a cosmic-ray energy reservoir.
+turbcr  turb plus a cosmic-ray energy reservoir.
 
 All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
 every exchange term by name, so the conservation budgets can be checked term by
 term; ``derivatives`` assembles them into the time derivatives of the state.
 
 State (CGS): M_halo, M_CGM, M_ISM, M_star [g]; E_th, E_kin, E_CR [erg];
-M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'pandya' and 'turbcr' models,
+M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'turb' and 'turbcr' models,
 E_CR by 'turbcr' only and M_Z_ISM by all but 'baseline'; they are zero otherwise.
 """
 import jax.numpy as jnp
@@ -24,11 +24,11 @@ from .constants import GYR, K_B, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-MODELS = ("baseline", "hybrid", "pandya", "turbcr")
+MODELS = ("baseline", "hybrid", "turb", "turbcr")
 STATE_KEYS = {
     "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
     "hybrid": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
-    "pandya": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
+    "turb": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
     "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
                "M_Z_CGM", "M_Z_ISM"),
 }
@@ -122,7 +122,7 @@ def loadings(M_halo_z0, z, theta):
 
 
 # ---------------------------------------------------------------- fluxes
-def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_pandya_ts=False,
+def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
            cooling="wiersma", cooling_table=None):
     """All exchange terms at redshift z for the CGS state dict ``s``.
 
@@ -130,7 +130,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_pandya_ts=False,
     """
     M_halo, M_CGM, M_ISM, M_star = s["M_halo"], s["M_CGM"], s["M_ISM"], s["M_star"]
     E_th, E_kin, E_CR = s["E_th"], s["E_kin"], s["E_CR"]
-    turbulent = model in ("pandya", "turbcr")
+    turbulent = model in ("turb", "turbcr")
     cosmic_rays = model == "turbcr"
     ism_metals = model != "baseline"
 
@@ -159,7 +159,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_pandya_ts=False,
     v_CR = specific_velocity(E_CR, M_CGM) if cosmic_rays else 0.0
 
     # cooling flow onto the ISM: M_CGM / (t_cool + t_ff)
-    if use_pandya_ts and turbulent:
+    if use_nfw_ts and turbulent:
         v_max, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
         tff = (r_max / v_max) * jnp.sqrt(1.0 + (v_turb ** 2 + v_CR ** 2) / v_max ** 2)
         net_loss = dE_cool - dE_diss

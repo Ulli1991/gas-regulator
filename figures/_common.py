@@ -4,13 +4,13 @@ Shared helpers for the Carr et al. 2023 figure orchestrators.
 The three supported model variants (selected by ``--model``):
   - ``baseline`` : the Carr+23 equations as published (thermal CGM, their Eq. 20 metals)
   - ``hybrid``   : baseline masses and energy with an ISM metal reservoir
-  - ``pandya``   : hybrid with thermal + turbulent CGM energy (inspired by Pandya+23)
-  - ``pandya-ts``: pandya with the NFW free-fall time and dissipation in t_cool
-  - ``turbcr``   : pandya + cosmic-ray energy reservoir
+  - ``turb``   : hybrid with thermal + turbulent CGM energy (inspired by Pandya+23)
+  - ``turb-ts`` : turb with the NFW free-fall time and dissipation in t_cool
+  - ``turbcr``   : turb + cosmic-ray energy reservoir
 """
 import numpy as np
 
-MODELS = ("baseline", "hybrid", "pandya", "pandya-ts", "turbcr")
+MODELS = ("baseline", "hybrid", "turb", "turb-ts", "turbcr")
 
 
 def build_params(model="baseline", eta_M=0.1, eta_E=0.1, eta_Z=0.5,
@@ -26,9 +26,9 @@ def build_params(model="baseline", eta_M=0.1, eta_E=0.1, eta_Z=0.5,
     p["eta_M_norm"], p["eta_M_beta"] = eta_M, eta_M_beta
     p["eta_E_A"], p["eta_E_lambda"] = eta_E, eta_E_lambda
     p["eta_Z"] = eta_Z
-    p["enable_turbulence"] = model in ("pandya", "pandya-ts", "turbcr")
+    p["enable_turbulence"] = model in ("turb", "turb-ts", "turbcr")
     p["enable_cosmic_rays"] = (model == "turbcr")
-    p["use_pandya_timescales"] = (model == "pandya-ts")
+    p["use_nfw_timescales"] = (model == "turb-ts")
     if args is not None:
         p["cooling"], p["cooling_table"] = args.cooling, args.cooling_table
     p.update(extra)
@@ -49,8 +49,8 @@ def report_failures(tag, masses, res):
 def model_label(model):
     return {"baseline": "baseline (Carr+23 equations)",
             "hybrid": "hybrid (ISM metals)",
-            "pandya": "turbulence",
-            "pandya-ts": "turbulence, NFW timescales",
+            "turb": "turbulence",
+            "turb-ts": "turbulence, NFW timescales",
             "turbcr": "turbulence + cosmic rays"}[model]
 
 

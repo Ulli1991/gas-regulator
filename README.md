@@ -13,11 +13,11 @@ the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 |---|---|
 | `baseline` | The Carr+23 equations as published: thermal CGM, metals by their Eq. 20 (`y_SN = 0.02`, no ISM metal reservoir). Default. |
 | `hybrid` | Baseline masses and energy, plus an ISM metal reservoir: a share `eta_Z` of the yield goes to the CGM, the rest to the ISM, and winds carry ISM metals. Default `y_SN = 0.033`. |
-| `pandya` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
-| `turbcr` | `pandya` plus a cosmic-ray energy reservoir. Not taken from either paper. |
+| `turb` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
+| `turbcr` | `turb` plus a cosmic-ray energy reservoir. Not taken from either paper. |
 
 Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` and
-`enable_cosmic_rays=True` select `pandya` and `turbcr`.
+`enable_cosmic_rays=True` select `turb` and `turbcr`.
 
 ### How the baseline compares with the paper
 
@@ -25,8 +25,11 @@ Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` 
   the baseline gives M_star = 2.6e10, M_ISM = 1.6e10, M_CGM = 1.2e10 Msun and
   Z_CGM = 0.08 Z_sun; the paper shows all three masses near 1e10 Msun and
   Z_CGM near 0.07 Z_sun.
-- The energy loading recovered from the Behroozi+19 relation (`fig6`) is several
-  times higher than the paper's fit, Eq. 22. The cause is not established.
+- The energy loading recovered from the Behroozi+19 relation (`fig6`) is about four
+  times the paper's fit, Eq. 22, when starting at z = 6. It is not a robust number
+  here: it falls by a factor 2-3 when starting at z = 3, scales roughly linearly
+  with the cooling normalisation, and moves by a factor ~2 for a 0.3 dex shift of
+  the target stellar mass.
 - Choices the paper does not state and this code makes: flat LCDM with H0 = 70,
   Omega_m = 0.3; virial overdensity 200 x critical; `f_b = 0.16`; cooling per
   n_H^2 with Lambda evaluated at 0.3 r_vir; small seed reservoirs at the start.

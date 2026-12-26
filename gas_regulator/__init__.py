@@ -1,5 +1,5 @@
 """Gas-regulator model of star formation regulated by a hot CGM (Carr et al. 2023),
-with the Pandya et al. 2023 turbulence extension and a cosmic-ray extension.
+with a turbulent-CGM extension and a cosmic-ray extension.
 
 The model is written in JAX/diffrax and needs 64-bit floats, which importing this
 package enables for the whole process (``jax_enable_x64``).

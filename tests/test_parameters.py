@@ -8,18 +8,18 @@ from gas_regulator.parameters import STATIC_KEYS, THETA_KEYS, split_params
 
 # the model variant in which each parameter is active
 ACTIVE_IN = {
-    "f_thermal_accretion": "pandya", "f_thermal_wind": "pandya",
-    "R_turb_fraction": "pandya", "c_NFW": "pandya-ts",
+    "f_thermal_accretion": "turb", "f_thermal_wind": "turb",
+    "R_turb_fraction": "turb", "c_NFW": "turb-ts",
     "eta_CR": "turbcr", "kappa_CR": "turbcr",
     "Lambda_norm": "simple", "T_norm": "simple", "alpha_cool_low": "simple",
     "alpha_cool_high": "simple", "T_transition": "simple",
 }
 VARIANT = {
-    "hybrid": dict(model="hybrid", use_pandya_ts=False, cooling="wiersma"),
-    "pandya": dict(model="pandya", use_pandya_ts=False, cooling="wiersma"),
-    "pandya-ts": dict(model="pandya", use_pandya_ts=True, cooling="wiersma"),
-    "turbcr": dict(model="turbcr", use_pandya_ts=False, cooling="wiersma"),
-    "simple": dict(model="hybrid", use_pandya_ts=False, cooling="simple"),
+    "hybrid": dict(model="hybrid", use_nfw_ts=False, cooling="wiersma"),
+    "turb": dict(model="turb", use_nfw_ts=False, cooling="wiersma"),
+    "turb-ts": dict(model="turb", use_nfw_ts=True, cooling="wiersma"),
+    "turbcr": dict(model="turbcr", use_nfw_ts=False, cooling="wiersma"),
+    "simple": dict(model="hybrid", use_nfw_ts=False, cooling="simple"),
 }
 
 
@@ -64,8 +64,8 @@ def test_unknown_parameters_are_rejected():
 @pytest.mark.parametrize("flags,model,ts", [
     (dict(), "baseline", False),
     (dict(model="hybrid"), "hybrid", False),
-    (dict(enable_turbulence=True), "pandya", False),
-    (dict(enable_turbulence=True, use_pandya_timescales=True), "pandya", True),
+    (dict(enable_turbulence=True), "turb", False),
+    (dict(enable_turbulence=True, use_nfw_timescales=True), "turb", True),
     (dict(enable_cosmic_rays=True), "turbcr", False),
 ])
 def test_flags_select_the_model(flags, model, ts):

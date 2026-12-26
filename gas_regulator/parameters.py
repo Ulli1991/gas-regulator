@@ -55,13 +55,13 @@ default_params = {
     # Model: "baseline" (Carr+23 as published) or "hybrid" (adds an ISM metal reservoir)
     "model": "baseline",
 
-    # Turbulence; switching it on selects the hybrid-based "pandya" model
+    # Turbulence; switching it on selects the hybrid-based "turb" model
     "enable_turbulence": False,
     "f_thermal_accretion": 0.5,   # thermal share of the accretion energy
     "f_thermal_wind": 0.5,        # thermal share of the wind energy eta_E
     "R_turb_fraction": 0.5,       # driving scale / r_vir
     "c_NFW": 10.0,
-    "use_pandya_timescales": False,   # NFW free-fall time and dissipation in t_cool
+    "use_nfw_timescales": False,   # NFW free-fall time and dissipation in t_cool
 
     # Cosmic rays; switching them on selects the hybrid-based "turbcr" model
     "enable_cosmic_rays": False,
@@ -82,13 +82,13 @@ default_params = {
 # baseline was made to follow the paper exactly.
 HYBRID_DEFAULTS = {"y_SN": 0.033}
 
-STATIC_KEYS = ("model", "enable_turbulence", "use_pandya_timescales", "enable_cosmic_rays",
+STATIC_KEYS = ("model", "enable_turbulence", "use_nfw_timescales", "enable_cosmic_rays",
                "cooling", "cooling_table")
 THETA_KEYS = tuple(k for k in default_params if k not in STATIC_KEYS)
 
 
 def split_params(params=None):
-    """Return (theta, model, use_pandya_ts, cooling, cooling_table).
+    """Return (theta, model, use_nfw_ts, cooling, cooling_table).
 
     ``theta`` is a dict of float64 JAX scalars (entries may be tracers).
     Missing keys take their defaults; unknown keys are an error, so a misspelt
@@ -105,7 +105,7 @@ def split_params(params=None):
     if full["enable_cosmic_rays"]:
         model = "turbcr"
     elif full["enable_turbulence"]:
-        model = "pandya"
+        model = "turb"
     else:
         model = full["model"]
     if model != "baseline":
@@ -113,5 +113,5 @@ def split_params(params=None):
     theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
     if full["cooling"] not in ("wiersma", "simple"):
         raise ValueError(f"cooling must be 'wiersma' or 'simple', got {full['cooling']!r}")
-    return (theta, model, bool(full["use_pandya_timescales"]), full["cooling"],
+    return (theta, model, bool(full["use_nfw_timescales"]), full["cooling"],
             full["cooling_table"])

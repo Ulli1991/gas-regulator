@@ -23,11 +23,11 @@ MU_H = M_P / 0.75
 H0 = 70.0 * 1e5 / (1e6 * PC)
 OMEGA_M, OMEGA_L = 0.3, 0.7
 
-MODELS = ("baseline", "hybrid", "pandya", "turbcr")
+MODELS = ("baseline", "hybrid", "turb", "turbcr")
 MODEL_FLAGS = {
     "baseline": dict(model="baseline"),
     "hybrid": dict(model="hybrid"),
-    "pandya": dict(enable_turbulence=True),
+    "turb": dict(enable_turbulence=True),
     "turbcr": dict(enable_turbulence=True, enable_cosmic_rays=True),
 }
 # the loadings of the figure fiducials (constant with halo mass)
@@ -83,7 +83,7 @@ def restrict(s, model):
     if model in ("baseline", "hybrid"):
         s["E_th"] += s["E_kin"] + s["E_CR"]
         s["E_kin"] = s["E_CR"] = 0.0
-    elif model == "pandya":
+    elif model == "turb":
         s["E_th"] += s["E_CR"]
         s["E_CR"] = 0.0
     return s

@@ -15,7 +15,7 @@ def log_mstar(params, M=1e11):
 
 
 CASES = [("baseline", k) for k in ("eta_E_A", "eta_M_norm", "f_rec", "alpha")] + \
-    [(m, "eta_E_A") for m in ("hybrid", "pandya", "turbcr")]
+    [(m, "eta_E_A") for m in ("hybrid", "turb", "turbcr")]
 
 
 @pytest.mark.parametrize("model,key", CASES)

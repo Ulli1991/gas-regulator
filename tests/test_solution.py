@@ -15,7 +15,7 @@ pytestmark = pytest.mark.slow
 PINNED = {
     "baseline": dict(M_star=1.0914e9, M_CGM=4.5587e7, T_CGM=3.9454e6, Z_CGM=0.78475),
     "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
-    "pandya": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
+    "turb": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
     "turbcr": dict(M_star=7.0022e8, M_CGM=5.7090e7, T_CGM=1.961e6, Z_CGM=0.8334),
 }
 
@@ -132,8 +132,8 @@ def test_state_stays_physical(fiducial_runs):
 
 def test_result_fields_per_model(fiducial_runs):
     assert "M_Z_ISM" not in fiducial_runs["baseline"] and "Z_ISM" in fiducial_runs["hybrid"]
-    assert "E_th" not in fiducial_runs["hybrid"] and "E_CR" not in fiducial_runs["pandya"]
-    assert {"E_th", "E_kin", "v_turb"} <= set(fiducial_runs["pandya"])
+    assert "E_th" not in fiducial_runs["hybrid"] and "E_CR" not in fiducial_runs["turb"]
+    assert {"E_th", "E_kin", "v_turb"} <= set(fiducial_runs["turb"])
     r = fiducial_runs["turbcr"]
     np.testing.assert_allclose(r["E_CGM"], r["E_th"] + r["E_kin"] + r["E_CR"])
     assert r["model"] == "turbcr" and r["cooling_table"].endswith("z_0.000.hdf5")

@@ -6,11 +6,12 @@ with respect to any of them; the entries in ``STATIC_KEYS`` select a model
 variant and must be plain Python values.
 
 The defaults are those of Carr+23. The other models start from ``HYBRID_DEFAULTS``
-for the keys listed there, unless the caller sets them.
+(``fire2`` from ``FIRE2_DEFAULTS``) for the keys listed there, unless the caller sets
+them.
 """
 import jax.numpy as jnp
 
-from .constants import M_SUN, Z_SUN
+from .constants import KPC, M_SUN, Z_SUN
 
 default_params = {
     # CGM structure: rho(r) = rho_0 (r / r_0)^-alpha between r_0 and r_vir
@@ -48,12 +49,32 @@ default_params = {
     # so the default 0 starts from small seeds; 1 starts with the full baryon share.
     "f_CGM_init": 0.0,
 
+    # Fountain: the share of the wind mass that returns to the ISM without joining
+    # the CGM is f_fountain + f_fountain_wind (1 - f_fountain) / (1 + (x / x_half)^slope),
+    # x = v_B / V_vir; the second term is a fit to CC85_turbulence winds (half of
+    # them reach 0.1 r_vir at x = 4.7). Off by default.
+    "f_fountain": 0.0,
+    "f_fountain_wind": 0.0,       # weight of the wind-model term, 0 to 1
+    "fountain_x_half": 4.68,
+    "fountain_slope": 2.46,
+    "tau_fountain": 0.3,          # return time / (r_vir / V_vir)
+    "fountain_energy_share": 1.0,  # share of that gas's wind energy lost with it
+
     # Preventive feedback and the IGM
     "alpha_prevent": 2.0,
     "Z_IGM": 0.01 * Z_SUN,
 
-    # Model: "baseline" (Carr+23 as published) or "hybrid" (adds an ISM metal reservoir)
+    # Model: "baseline" (Carr+23 as published), "hybrid" (adds an ISM metal reservoir)
+    # or "fire2" (Pandya+23 as published)
     "model": "baseline",
+
+    # fire2: multipliers on the FIRE-2 fits of t_dep, eta_M and v_B, and the time
+    # [Gyr] and rate [1/Gyr] at which the eddy scale drops from R_vir to R_max
+    "fire_tdep_scale": 1.0,
+    "fire_eta_M_scale": 1.0,
+    "fire_vB_scale": 1.0,
+    "fire_Rturb_pivot": 7.0,
+    "fire_Rturb_slope": 2.0,
 
     # Turbulence; switching it on selects the hybrid-based "turb" model
     "enable_turbulence": False,
@@ -65,8 +86,20 @@ default_params = {
 
     # Cosmic rays; switching them on selects the hybrid-based "turbcr" model
     "enable_cosmic_rays": False,
-    "eta_CR": 0.1,                # CR energy loading, in addition to eta_E
-    "kappa_CR": 3e28,             # cm^2 / s
+    "eta_CR": 0.1,                # share of the SN energy injected as CRs
+    # diffusivity kappa_CR (r / kappa_CR_radius)^kappa_CR_slope [cm^2 / s]; the
+    # default is the constant halo value required by gamma rays
+    "kappa_CR": 3e29,
+    "kappa_CR_radius": 10.0 * KPC,
+    "kappa_CR_slope": 0.0,
+    # losses inside the galaxy: a share Sigma_gas / (Sigma_gas + Sigma_crit_CR) of the
+    # injected CRs never reaches the CGM. Sigma_crit = 2 m_p kappa_ISM / (Lambda H)
+    # for kappa_ISM = 3e28 cm^2/s and a CR scale height H = 1 kpc: 0.045 g/cm^2,
+    # 215 Msun/pc^2. Sigma_gas is taken inside r_disc_fraction * r_vir.
+    "Sigma_crit_CR": 0.045,
+    "r_disc_fraction": 0.03,
+    "beta_plasma": 100.0,         # thermal over magnetic pressure; sets v_A
+    "f_CR_stream": 1.0,           # streaming speed / v_A
 
     # Cooling: "wiersma" (Wiersma+09 tables) or "simple" (broken power law below)
     "cooling": "wiersma",
@@ -81,6 +114,8 @@ default_params = {
 # Defaults of every model other than "baseline": the yield this code used before the
 # baseline was made to follow the paper exactly.
 HYBRID_DEFAULTS = {"y_SN": 0.033}
+# Pandya+23: Planck15 baryon fraction, n ~ r^-1.5, yield 0.02 (all of it into the ISM)
+FIRE2_DEFAULTS = {"f_b": 0.158, "alpha": 1.5, "y_SN": 0.02}
 
 STATIC_KEYS = ("model", "enable_turbulence", "use_nfw_timescales", "enable_cosmic_rays",
                "cooling", "cooling_table")
@@ -100,15 +135,22 @@ def split_params(params=None):
         raise KeyError(f"unknown parameter(s) {unknown}; "
                        f"valid keys are {sorted(default_params)}")
     full = {**default_params, **params}
-    if full["model"] not in ("baseline", "hybrid"):
-        raise ValueError(f"model must be 'baseline' or 'hybrid', got {full['model']!r}")
-    if full["enable_cosmic_rays"]:
+    if full["model"] not in ("baseline", "hybrid", "fire2"):
+        raise ValueError("model must be 'baseline', 'hybrid' or 'fire2', "
+                         f"got {full['model']!r}")
+    if full["model"] == "fire2":
+        if full["enable_cosmic_rays"] or full["use_nfw_timescales"]:
+            raise ValueError("the fire2 model has no cosmic-ray or timescale options")
+        model = "fire2"
+    elif full["enable_cosmic_rays"]:
         model = "turbcr"
     elif full["enable_turbulence"]:
         model = "turb"
     else:
         model = full["model"]
-    if model != "baseline":
+    if model == "fire2":
+        full = {**default_params, **FIRE2_DEFAULTS, **params}
+    elif model != "baseline":
         full = {**default_params, **HYBRID_DEFAULTS, **params}
     theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
     if full["cooling"] not in ("wiersma", "simple"):

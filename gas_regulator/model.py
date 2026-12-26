@@ -11,12 +11,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from . import fire2
 from .constants import GYR, K_B, M_SUN, MU, Z_SUN
 from .cooling import get_table, resolve_table_path
 from .cosmology import age_of_z, hubble, z_of_t
 from .parameters import split_params
 from .physics import (
     ENERGY_KEYS,
+    FOUNTAIN_KEYS,
     STATE_KEYS,
     T_vir,
     derivatives,
@@ -56,16 +58,22 @@ def _units(model, e_unit):
 def _unpack(y, model, e_unit):
     units = _units(model, e_unit)
     s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in (*ENERGY_KEYS, "M_Z_ISM"):
+    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS):
         s.setdefault(k, jnp.zeros_like(s["M_halo"]))
     return s
+
+
+def flux_function(model):
+    """The function returning every exchange term of ``model``."""
+    return fire2.fluxes if model == "fire2" else fluxes
 
 
 def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table):
     theta, M_halo_z0, e_unit = args
     s = floor_state(_unpack(y, model, e_unit))
-    f = fluxes(z_of_t(t), s, M_halo_z0, theta, model=model, use_nfw_ts=use_nfw_ts,
-               cooling=cooling, cooling_table=cooling_table)
+    f = flux_function(model)(z_of_t(t), s, M_halo_z0, theta, model=model,
+                             use_nfw_ts=use_nfw_ts, cooling=cooling,
+                             cooling_table=cooling_table)
     d = derivatives(f, theta, model)
     units = _units(model, e_unit)
     return jnp.stack([d[k] / units[k] for k in STATE_KEYS[model]])
@@ -136,7 +144,7 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     Returns
     -------
     dict of JAX arrays, time along the last axis: M_halo, M_CGM, M_ISM, M_star,
-    M_Z_CGM, M_Z_ISM [Msun], E_th, E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM,
+    M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount [Msun], E_th, E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM,
     Z_ISM [Z_sun], redshift, time [Gyr], and ``success`` (False where the
     integration stopped early; those states are not valid) and ``num_steps``.
     """
@@ -158,11 +166,13 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)
     M_ISM = jnp.maximum(s["M_ISM"], 1e-30 * M_SUN)
     out = {k: s[k] / M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star",
-                                     "M_Z_CGM", "M_Z_ISM")}
+                                     "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount")}
     out.update(
         E_th=s["E_th"], E_kin=s["E_kin"], E_CR=s["E_CR"],
         E_CGM=s["E_th"] + s["E_kin"] + s["E_CR"],
-        T_CGM=(MU / K_B) * s["E_th"] / M_CGM,
+        # E_th / M is k T / mu, except (3/2) k T / mu in the fire2 model
+        T_CGM=((2.0 / 3.0) * fire2.MU_P23 if model == "fire2" else MU) / K_B
+        * s["E_th"] / M_CGM,
         Z_CGM=s["M_Z_CGM"] / M_CGM / Z_SUN, Z_ISM=s["M_Z_ISM"] / M_ISM / Z_SUN,
         v_turb=jnp.sqrt(2.0 * jnp.maximum(s["E_kin"], 0.0) / M_CGM),
         redshift=save_z, time=age_of_z(save_z) / GYR, success=ok, num_steps=nsteps)

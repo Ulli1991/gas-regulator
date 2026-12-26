@@ -8,7 +8,8 @@ SN energy per unit mass of stars e_SN:
     metals    d(M_Z,CGM + M_Z,ISM)/dt      = Z_IGM Mdot_in + y_SN SFR
                                              - (1 - f_rec) Z_ISM SFR - Z_CGM Mdot_out
     energy    d(E_th + E_kin + E_CR)/dt    = e_vir Mdot_in + (eta_E + eta_CR) e_SN SFR
-                                             - Edot_cool - Edot_out - E_CR kappa / r_vir^2
+                                             - Edot_cool - Edot_out - (CR escape and
+                                               radiated collisional losses)
     outflow   Mdot_out / M_CGM = Edot_out / E_total  (it leaves at the mean specific energy)
 
 The code may assemble these in any form; the tests check that its derivatives
@@ -78,11 +79,13 @@ def test_baryons_metals_and_energy_balance(model, use_ts, cooling):
                       - (1 - theta["f_rec"]) * Z_ISM * sfr - Z_CGM * f["dM_out"])
         assert rel(d["M_Z_CGM"] + d["M_Z_ISM"], metals) < 1e-10
 
-        eta_CR = theta["eta_CR"] if model == "turbcr" else 0.0
+        # the CR share that escapes the galaxy; see test_cosmic_rays.py
+        eta_CR = theta["eta_CR"] * (1 - f["f_cal"]) if model == "turbcr" else 0.0
         dE_out = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
-        r_vir, _ = virial(s["M_halo"], z)
+        # CR losses that leave the CGM; each is checked in test_cosmic_rays.py
+        cr_lost = (f["dE_CR_diff"] + f["dE_CR_stream"] + f["dE_CR_coll"] - f["dE_CR_coll_heat"])
         energy = (e_vir * mdot_in + (f["eta_E"] + eta_CR) * E_SN * sfr - f["dE_cool"]
-                  - dE_out - s["E_CR"] * theta["kappa_CR"] / r_vir ** 2)
+                  - dE_out - cr_lost)
         scale = e_vir * mdot_in + f["dE_cool"] + dE_out
         assert abs(d["E_th"] + d["E_kin"] + d["E_CR"] - energy) < 1e-11 * scale
 
@@ -156,7 +159,8 @@ def test_dissipation_moves_kinetic_energy_to_heat(model):
         E_total = s["E_th"] + s["E_kin"] + s["E_CR"]
         dE_out = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
         kin = (0.8 * acc + 0.3 * wind - diss - s["E_kin"] / E_total * dE_out)
-        th = (0.2 * acc + 0.7 * wind + diss - f["dE_cool"] - s["E_th"] / E_total * dE_out)
+        th = (0.2 * acc + 0.7 * wind + diss - f["dE_cool"] - s["E_th"] / E_total * dE_out
+              + f["dE_CR_heat"] + f["dE_CR_coll_heat"])
         scale = acc + wind + diss + f["dE_cool"] + dE_out
         assert abs(d["E_kin"] - kin) < 1e-11 * scale
         assert abs(d["E_th"] - th) < 1e-11 * scale
@@ -172,9 +176,11 @@ def test_carr_model_has_no_kinetic_or_cosmic_ray_terms():
 
 @pytest.mark.parametrize("model", MODELS)
 def test_overpressure_outflow_and_preventive_feedback(model):
-    """Edot_out = max(E_total - e_vir M_CGM, 0) c_s / r_vir with c_s^2 = 5 k T / (3 mu),
-    leaving at the mean specific energy; f_prevent = min(alpha e_vir f_b Mdot_halo
-    / Edot_out, 1) uses the unsuppressed inflow."""
+    """With E_eff = E_th + E_kin + E_CR / 2 the gas leaves at Mdot_out / M_CGM =
+    max(1 - e_vir M_CGM / E_eff, 0) c_s / r_vir, c_s^2 = 5 k T / (3 mu), and carries
+    the mean specific energy E_total / M_CGM;
+    f_prevent = min(alpha e_vir f_b Mdot_halo / Edot_out, 1) uses the unsuppressed
+    inflow."""
     theta = theta_of(alpha_prevent=1.5)
     seen = set()
     for hot in (True, False):
@@ -183,13 +189,19 @@ def test_overpressure_outflow_and_preventive_feedback(model):
             r_vir, e_vir = virial(s["M_halo"], z)
             E_total = s["E_th"] + s["E_kin"] + s["E_CR"]
             c_s = np.sqrt(5 / 3 * s["E_th"] / s["M_CGM"])
-            dE_out = max(E_total - e_vir * s["M_CGM"], 0.0) * c_s / r_vir
+            E_eff = E_total - 0.5 * s["E_CR"]
+            mdot_out = max(1 - e_vir * s["M_CGM"] / E_eff, 0.0) * c_s / r_vir * s["M_CGM"]
+            assert abs(f["dM_out"] - mdot_out) <= 1e-12 * mdot_out
+            dE_out = mdot_out * E_total / s["M_CGM"]
             got = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
-            assert abs(got - dE_out) <= 1e-12 * dE_out
-            assert (dE_out > 0) == hot
-            assert abs(f["dM_out"] * E_total - dE_out * s["M_CGM"]) <= 1e-12 * dE_out * s["M_CGM"]
+            assert abs(got - dE_out) <= 1e-12 * max(dE_out, got)
+            if model != "turbcr":       # with CRs counted half, a draw can change side
+                assert (dE_out > 0) == hot
+            venting = dE_out > 0
+            assert (abs(f["dM_out"] * E_total - dE_out * s["M_CGM"])
+                    <= 1e-12 * dE_out * s["M_CGM"])
             free = e_vir * theta["f_b"] * f["dM_halo"]
-            want = min(1.5 * free / dE_out, 1.0) if hot else 1.0
+            want = min(1.5 * free / dE_out, 1.0) if venting else 1.0
             assert rel(f["f_prevent"], want) < 1e-12
             assert rel(f["dM_in"], theta["f_b"] * want * f["dM_halo"]) < 1e-12
             seen.add(want < 1.0)
@@ -273,7 +285,8 @@ def test_net_heating_is_clipped_to_zero():
 
 @pytest.mark.parametrize("model", ["turb", "turbcr"])
 def test_nfw_timescales(model):
-    """t_ff,eff = (R_max / V_max) sqrt(1 + (v_turb^2 + v_CR^2) / V_max^2) and
+    """t_ff,eff = (R_max / V_max) sqrt(1 + (v_turb^2 + v_CR^2) / V_max^2), with
+    v_turb^2 = 2 E_kin / M_CGM and v_CR^2 = E_CR / M_CGM (equal pressures), and
     t_cool = E_th / (Edot_cool - Edot_diss) (Pandya+23 eqs 27-28)."""
     theta = theta_of(c_NFW=12.0, Lambda_norm=1e-20)
     checked = 0
@@ -281,7 +294,7 @@ def test_nfw_timescales(model):
         f, _ = evaluate(model, z, s, M0, theta, use_ts=True)
         r_vir, _ = virial(s["M_halo"], z)
         v_max, r_max = (float(x) for x in P.nfw_vmax(s["M_halo"], r_vir, 12.0))
-        v2 = 2 * (s["E_kin"] + s["E_CR"]) / s["M_CGM"]
+        v2 = (2 * s["E_kin"] + s["E_CR"]) / s["M_CGM"]
         assert rel(f["t_ff"], r_max / v_max * np.sqrt(1 + v2 / v_max ** 2)) < 1e-9
         net = f["dE_cool"] - f["dE_diss"]
         if net > 1e-3 * f["dE_cool"]:

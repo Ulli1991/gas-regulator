@@ -14,10 +14,11 @@ the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 | `baseline` | The Carr+23 equations as published: thermal CGM, metals by their Eq. 20 (`y_SN = 0.02`, no ISM metal reservoir). Default. |
 | `hybrid` | Baseline masses and energy, plus an ISM metal reservoir: a share `eta_Z` of the yield goes to the CGM, the rest to the ISM, and winds carry ISM metals. Default `y_SN = 0.033`. |
 | `turb` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
-| `turbcr` | `turb` plus a cosmic-ray energy reservoir. Not taken from either paper. |
+| `turbcr` | `turb` plus a cosmic-ray energy reservoir (see Cosmic rays below). Not taken from either paper. |
+| `fire2` | Pandya et al. (2023) as published: thermal and turbulent CGM energy with the paper's closures and its fits to the FIRE-2 simulations for the depletion time, wind mass loading and specific energy, inflow metallicity, preventive feedback, thermal fractions and eddy scale. Ignores the `eta_*` loadings. |
 
-Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` and
-`enable_cosmic_rays=True` select `turb` and `turbcr`.
+Select with `params={"model": "baseline" | "hybrid" | "fire2"}`; `enable_turbulence=True`
+and `enable_cosmic_rays=True` select `turb` and `turbcr`.
 
 ### How the baseline compares with the paper
 
@@ -38,6 +39,97 @@ Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` 
   cooling put the full set of `z_*.hdf5` files in `data/cooling_tables/CoolingTables/`
   (picked up automatically when running from the repository) or point
   `GAS_REGULATOR_COOLING_TABLES` at them.
+
+### How `fire2` compares with the paper
+
+- **Equilibrium test (their Section 3.1).** For the paper's z = 0 Milky Way example
+  (`M_vir = 1e12` M☉, `R_vir = 275` kpc, `c = 15`, `M_CGM = 5e10` M☉, `Z = 0.3` Z☉,
+  `R_turb = 0.5 R_vir`, thermal fractions 0.5, `η_M = 0.5`, `v_B = 300` km/s) the
+  thermal and turbulent energies are both stationary at `T_0 = 7.1e5` K and
+  `v_turb = 120` km/s; the paper reads `≈ 8e5` K and `≈ 130` km/s off its Fig. 2.
+  This holds with the cooling rate as printed, `n² Λ` with `n` the total particle
+  density; with `n_H² Λ` the equilibrium moves to `6.3e5` K and 78 km/s.
+- **Not reproducible from the text.** The paper runs on the assembly histories and
+  concentrations of individual FIRE-2 halos. Here the halo grows by the accretion
+  law of the other models and has a constant `c_NFW`, so the time-dependent results
+  can only be compared qualitatively.
+- **Two choices the paper leaves open.** There is no cooling flow while turbulent
+  dissipation exceeds cooling (`t_cool,eff` would be negative). The UV-background
+  suppression uses the characteristic mass of Okamoto et al. (2008): the paper cites
+  the filtering mass of Kravtsov et al. (2004) but quotes values (1e8 M☉ at z = 4,
+  8e9 M☉ at z = 0) that are Okamoto's and 5 to 60 times lower than that fit gives.
+- **Start redshift.** For 1e11 and 1e12 M☉ halos the final stellar mass changes by
+  3% and under 1% between starts at z = 6 and z = 10 (with the full cooling tables).
+
+## Fountain
+
+Neither paper has a galactic fountain: all wind mass joins a well-mixed CGM. Here a
+share of the wind can instead be held in a fountain reservoir (`M_fount`, with its
+metals in `M_Z_fount`) and return to the ISM after `tau_fountain` halo dynamical
+times `r_vir / V_vir` (default 0.3, about 0.4 Gyr at z = 0). It is available in
+every model and off by default, so the models above are unchanged.
+
+- `f_fountain`: a constant share.
+- `f_fountain_wind`: weight (0 to 1) of a share taken from a wind model,
+  `1 / (1 + (x / 4.68)^2.46)` with `x = v_B / V_vir`, the wind's Bernoulli velocity
+  `sqrt(eta_E e_SN / eta_M)` over the virial velocity. It is a logistic fit to a
+  grid of 1280 two-phase winds from
+  [CC85_turbulence](https://github.com/Ulli1991/CC85_turbulence) (SFR 0.01 to 100
+  M☉/yr, `eta_M` 0.1 to 3, `eta_E` 0.03 to 1, `eta_turb` 0 to 0.5, `v_circ` 30 to
+  200 km/s): the share of winds that do not reach 0.1 r_vir. Of the 1131 winds
+  with a usable solution it classifies 82% correctly; the winds that fail stop at a
+  median of 3 kpc. The grid and the script that made it are in `tools/wind_grid/`.
+- `fountain_energy_share`: the share of that gas's wind energy lost with it
+  (default 1: the energy reaching the CGM falls in proportion to the mass).
+
+With the baseline loadings the wind-model share is 0.25 at 1e10 M☉, 0.77 at 1e11 M☉
+and 0.97 at 1e12 M☉: dwarfs vent, Milky Way-mass halos recycle. Limits of the fit:
+the winds were launched from 300 pc at solar metallicity into an isothermal
+potential with no CGM to run into, and the cold-cloud closure was left at its
+defaults.
+
+## Cosmic rays
+
+`enable_cosmic_rays=True` adds a cosmic-ray (CR) energy reservoir in the CGM to the
+`turb` model. A share `eta_CR` (default 0.1) of the supernova energy goes into CRs,
+separate from `eta_E`. A fraction `Σ_gas / (Σ_gas + Sigma_crit_CR)` of it is lost to
+collisions inside the galaxy and never reaches the CGM; `Σ_gas` is the mean gas
+surface density inside `r_disc_fraction · r_vir`, and the flux `L_gamma` is the
+γ-ray luminosity of those losses. In the CGM the CRs are taken to follow the steady
+profile of diffusion from a central source and lose energy by
+
+- diffusive escape; the diffusivity is `kappa_CR (r / kappa_CR_radius)^kappa_CR_slope`,
+  by default a constant 3e29 cm²/s, for which the escape time is `r_vir² / (2 κ)`;
+- streaming out of the halo at the Alfvén speed, set by `beta_plasma` (default 100,
+  about 17 km/s at 1e6 K) and `f_CR_stream`;
+- streaming heating of the gas, which goes into the thermal energy;
+- hadronic and Coulomb collisions (negligible at CGM densities), part of which
+  heats the gas;
+- venting with the gas when the CGM is over-pressurised.
+
+CR pressure lengthens the infall time of the cooling flow, and a CR erg counts half
+of a thermal one towards unbinding the CGM (virial theorem for relativistic gas).
+
+From z = 6 with the default loadings and the full cooling tables, the change in
+stellar mass at z = 0 relative to the same model without CRs is
+
+| | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
+|---|---|---|---|
+| default | −1.8% | +0.8% | −7.3% |
+| `kappa_CR_slope = 1` | −1.9% | +0.3% | −2.1% |
+| no losses in the galaxy | −2.8% | −6.7% | −22.5% |
+
+Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 12 by default, 2.8 with
+slope 1, 22 without losses in the galaxy). The losses in the galaxy matter most:
+the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way's), so
+more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
+`L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
+Treat the CR results at this mass as bounded by the last two rows.
+
+Not included: adiabatic work on the growing halo, and CRs from AGN or structure
+formation. There is no published
+one-zone result to validate the whole module against; each term is tested against
+its definition. `docs/missing_physics.md` lists the references.
 
 ## Install
 

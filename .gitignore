@@ -14,6 +14,9 @@ build/
 *.png
 *.pdf
 *.hdf5
+!gas_regulator/data/z_0.000.hdf5
+.pytest_cache/
+.ruff_cache/
 
 # Temporary files
 *.swp
@@ -28,6 +31,6 @@ build/
 # Jupyter
 .ipynb_checkpoints/
 
-/u/uli/gas-regulator/data/cooling_tables/CoolingTables/*
+data/cooling_tables/CoolingTables/
 data/cooling_tables/coolingtables_highres.tar.gz
 core.raven01.*

@@ -31,7 +31,6 @@ Examples
 """
 import argparse
 import os
-import sys
 
 from figures import FIGURES
 from figures._common import MODELS, resolve_loadings
@@ -41,7 +40,7 @@ def build_parser():
     p = argparse.ArgumentParser(
         description="Reproduce key figures of Carr et al. 2023 (+ Pandya turbulence).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    choices = list(FIGURES) + ["all"]
+    choices = [*list(FIGURES), "all"]
     p.add_argument("figure", choices=choices,
                    help="which figure to generate: " +
                         ", ".join(f"{k} ({m.DESCRIPTION})" for k, m in FIGURES.items()))
@@ -69,12 +68,17 @@ def build_parser():
     p.add_argument("--z-start", dest="z_start", type=float, default=None,
                    help="starting redshift (default: 3; Carr+23 do not state theirs, "
                         "and z=3 lands on the hot, Carr-consistent CGM branch)")
-    p.add_argument("--rtol", type=float, default=3e-3,
-                   help="ODE rel. tolerance (3e-3 is fine for plots and far faster "
-                        "on stiff cold-branch runs)")
-    p.add_argument("--atol", type=float, default=3e-3)
-    p.add_argument("--max-step", dest="max_step", type=float, default=1e15,
-                   help="ODE max step [s] (1e15 ~ fast; 1e14 ~ accurate)")
+    p.add_argument("--rtol", type=float, default=1e-5,
+                   help="ODE relative tolerance")
+    p.add_argument("--atol", type=float, default=1e-5,
+                   help="ODE absolute tolerance on the scaled state")
+    p.add_argument("--max-step", dest="max_step", type=float, default=None,
+                   help="ODE max step [s] (default: unlimited)")
+    p.add_argument("--cooling", choices=("wiersma", "simple"), default="wiersma",
+                   help="cooling function: Wiersma+09 tables or a broken power law")
+    p.add_argument("--cooling-table", dest="cooling_table", default=None,
+                   help="Wiersma table file, or directory of z_*.hdf5 files "
+                        "(default: see gas_regulator/cooling.py)")
     p.add_argument("--out", default="figures_out", help="output directory")
     return p
 

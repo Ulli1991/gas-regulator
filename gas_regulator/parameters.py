@@ -1,118 +1,99 @@
+"""Default model parameters.
+
+Every entry of ``default_params`` is read by the model. The numeric entries are
+passed to the solver as traced JAX values, so the solution can be differentiated
+with respect to any of them; the entries in ``STATIC_KEYS`` select a model
+variant and must be plain Python values.
 """
-Physical constants and default model parameters for the gas-regulator model.
-"""
+import jax.numpy as jnp
 
-import numpy as np
+from .constants import M_SUN, Z_SUN
 
-# Physical constants (CGS units)
-GRAVITATIONAL_CONSTANT = 6.674e-8  # cm^3 g^-1 s^-2
-BOLTZMANN_CONSTANT = 1.381e-16  # erg K^-1
-PROTON_MASS = 1.673e-24  # g
-SOLAR_MASS = 1.989e33  # g
-PARSEC = 3.086e18  # cm
-KILOPARSEC = 1e3 * PARSEC  # cm
-YEAR = 3.154e7  # s
-GIGAYEAR = 1e9 * YEAR  # s
-
-# Mean molecular weight
-MU = 0.6 * PROTON_MASS  # g (for ionized gas)
-MU_H = (1.0 / 0.75) * PROTON_MASS  # g (mean mass per hydrogen atom, for n_H conversion)
-
-# Cosmological parameters (Planck 2018-like)
-H0 = 70.0  # km/s/Mpc (h = 0.7)
-OMEGA_M = 0.3
-OMEGA_LAMBDA = 0.7
-HUBBLE_CONSTANT_CGS = H0 * 1e5 / (1e6 * PARSEC)  # s^-1
-
-# Universal baryon fraction
-F_BARYON = 0.16  # Omega_b / Omega_m
-
-# Solar metallicity
-Z_SOLAR = 0.0134
-
-# Model parameters (defaults from Carr et al. 2023)
 default_params = {
-    # CGM structure
-    "alpha": 1.4,  # Density profile power-law index
-    "r0_fraction": 0.1,  # r_0 = r0_fraction * r_vir
+    # CGM structure: rho(r) = rho_0 (r / r_0)^-alpha between r_0 and r_vir
+    "alpha": 1.4,
+    "r0_fraction": 0.1,           # r_0 / r_vir
+    "r_cool_fraction": 0.3,       # radius / r_vir at which Lambda(T, n_H) is evaluated
+    "Delta_vir": 200.0,           # virial overdensity w.r.t. critical
+    "f_b": 0.16,                  # cosmic baryon fraction
 
-    # Star formation
-    "f_rec": 0.4,  # Recycling fraction
-    "t_dep_norm": 10**4.92 * 1e9,  # Depletion time normalization in YEARS (McGaugh: gives t_dep in Gyr, so multiply by 1e9)
-    "t_dep_M_exp": -0.37,  # Stellar mass exponent (NEGATIVE - larger M* = shorter t_dep, per McGaugh)
-    "t_dep_z_exp": -1.5,  # Redshift exponent
+    # Star formation: t_dep = norm * (M_star / Msun)^M_exp * (1 + z)^z_exp
+    "f_rec": 0.4,                 # recycled fraction
+    "t_dep_norm": 10 ** 4.92 * 1e9,   # yr
+    "t_dep_M_exp": -0.37,
+    "t_dep_z_exp": -1.5,
+    "t_dep_Mstar_floor": 5e7,     # Msun; M_star is floored here inside t_dep
 
-    # Halo accretion (Dekel et al. 2009)
-    "halo_accr_norm": 0.47,  # Gyr^-1
+    # Halo accretion: dM/dt = norm * M * (M / 1e12 Msun)^M_exp * ((1 + z) / 3)^z_exp
+    "halo_accr_norm": 0.47,       # Gyr^-1
     "halo_accr_M_exp": 0.15,
     "halo_accr_z_exp": 2.25,
 
-    # Mass loading factors
-    "eta_M_norm": 1.0,  # Normalization at 10^12 Msun
-    "eta_M_beta": 0.5,  # Mass dependence exponent
+    # Wind loadings: eta_M = norm * (M_halo(z=0) / 1e12 Msun)^-beta,
+    #                eta_E = A * (M_halo(z=0) / 1e12 Msun)^-lambda * (1 + z)^gamma
+    "eta_M_norm": 1.0,
+    "eta_M_beta": 0.5,
+    "eta_E_A": 0.051,
+    "eta_E_lambda": 0.65,
+    "eta_E_gamma": 0.0,
+    "eta_Z": 0.5,                 # fraction of new metals launched into the CGM
+    "y_SN": 0.033,                # gross metal yield per stellar mass formed
+    "E_SN_per_mass": 1e51 / (100 * M_SUN),    # erg / g of stars formed
 
-    # Energy loading factors
-    "eta_E_A": 0.051,  # Normalization
-    "eta_E_lambda": 0.65,  # Mass dependence exponent
+    # Preventive feedback and the IGM
+    "alpha_prevent": 2.0,
+    "Z_IGM": 0.01 * Z_SUN,
 
-    # Metal loading
-    "eta_Z": 0.5,  # Metal loading factor
-    "y_SN": 0.033,  # Gross metal yield per stellar mass formed (Carr eq 20; Kroupa IMF,
-                    # (1-f_rec)*y_SN ~ 0.02). Was 0.02 (net) — bug fixed 2026-06-15.
+    # Turbulence (Pandya+23 extension)
+    "enable_turbulence": False,
+    "f_thermal_accretion": 0.5,   # thermal share of the accretion energy
+    "f_thermal_wind": 0.5,        # thermal share of the wind energy eta_E
+    "R_turb_fraction": 0.5,       # driving scale / r_vir
+    "c_NFW": 10.0,
+    "use_pandya_timescales": False,   # NFW free-fall time and dissipation in t_cool
 
-    # Preventive feedback
-    "alpha_prevent": 2.0,  # Preventive factor coefficient
+    # Cosmic rays
+    "enable_cosmic_rays": False,
+    "eta_CR": 0.1,                # CR energy loading, in addition to eta_E
+    "kappa_CR": 3e28,             # cm^2 / s
 
-    # IGM metallicity
-    "Z_IGM": 0.01 * Z_SOLAR,
-
-    # Supernova energy per mass
-    "E_SN_per_mass": 1e51 / (100 * SOLAR_MASS),  # erg / g
-
-    # Virial overdensity
-    "Delta_vir": 200.0,
-
-    # Turbulence parameters (Pandya et al.)
-    "enable_turbulence": False,  # Off by default (Carr model); set True for energy tracking
-    "f_thermal_accretion": 0.5,  # Fraction of accretion energy that is thermal
-    "f_thermal_wind": 0.5,  # Fraction of wind energy that is thermal (of non-CR share)
-    "R_turb_fraction": 0.5,  # R_turb / R_vir (size of largest eddies)
-    "c_NFW": 10.0,  # NFW concentration parameter
-    "use_pandya_timescales": False,  # If True: NFW t_ff_eff, E_diss in t_cool; if False: Carr timescales
-
-    # Cosmic ray parameters
-    "enable_cosmic_rays": False,  # Off by default
-    "eta_CR": 0.1,  # CR energy loading (independent of eta_E)
-    "kappa_CR": 3e28,  # CR diffusion coefficient [cm^2/s]
-
-    # Physical constants (for convenience)
-    "G": GRAVITATIONAL_CONSTANT,
-    "k_B": BOLTZMANN_CONSTANT,
-    "m_p": PROTON_MASS,
-    "mu": MU,
-    "mu_H": MU_H,
-    "M_sun": SOLAR_MASS,
-    "kpc": KILOPARSEC,
-    "Gyr": GIGAYEAR,
-    "yr": YEAR,
-
-    # Cosmology
-    "H0": H0,
-    "Omega_m": OMEGA_M,
-    "Omega_Lambda": OMEGA_LAMBDA,
-    "f_b": F_BARYON,
+    # Cooling: "wiersma" (Wiersma+09 tables) or "simple" (broken power law below)
+    "cooling": "wiersma",
+    "cooling_table": None,        # table file or directory; None -> see cooling.py
+    "Lambda_norm": 1e-22,         # erg cm^3 / s at T_norm (per n_H^2)
+    "T_norm": 1e6,                # K
+    "alpha_cool_low": -0.7,       # slope below T_transition
+    "alpha_cool_high": 0.5,       # slope above T_transition
+    "T_transition": 10 ** 5.5,    # K
 }
 
-# Cooling function parameters (simplified fitting function)
-# Lambda(T) ~ Lambda_0 * (T/T_0)^alpha for different temperature regimes
-cooling_params = {
-    # Simple power-law approximation for 10^4 < T < 10^7 K
-    "Lambda_norm": 1e-22,  # erg cm^3 s^-1 (approximate normalization)
-    "T_norm": 1e6,  # K
-    "alpha_cool_low": -0.7,  # T < 10^5.5 K
-    "alpha_cool_high": 0.5,  # T > 10^5.5 K
-    "T_transition": 10**5.5,  # K
-}
+STATIC_KEYS = ("enable_turbulence", "use_pandya_timescales", "enable_cosmic_rays",
+               "cooling", "cooling_table")
+THETA_KEYS = tuple(k for k in default_params if k not in STATIC_KEYS)
 
-# Add cooling params to default params
-default_params.update(cooling_params)
+
+def split_params(params=None):
+    """Return (theta, model, use_pandya_ts, cooling, cooling_table).
+
+    ``theta`` is a dict of float64 JAX scalars (entries may be tracers).
+    Missing keys take their defaults; unknown keys are an error, so a misspelt
+    parameter cannot be silently ignored.
+    """
+    full = dict(default_params)
+    if params is not None:
+        unknown = sorted(set(params) - set(default_params))
+        if unknown:
+            raise KeyError(f"unknown parameter(s) {unknown}; "
+                           f"valid keys are {sorted(default_params)}")
+        full.update(params)
+    theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
+    if full["enable_cosmic_rays"]:
+        model = "turbcr"
+    elif full["enable_turbulence"]:
+        model = "pandya"
+    else:
+        model = "carr"
+    if full["cooling"] not in ("wiersma", "simple"):
+        raise ValueError(f"cooling must be 'wiersma' or 'simple', got {full['cooling']!r}")
+    return (theta, model, bool(full["use_pandya_timescales"]), full["cooling"],
+            full["cooling_table"])

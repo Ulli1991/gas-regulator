@@ -17,7 +17,7 @@ MODELS = ("carr", "pandya", "pandya-ts", "turbcr")
 
 
 def build_params(model="carr", eta_M=0.1, eta_E=0.1, eta_Z=0.5,
-                 eta_M_beta=0.0, eta_E_lambda=0.0, **extra):
+                 eta_M_beta=0.0, eta_E_lambda=0.0, args=None, **extra):
     """Build a parameter dict for the chosen model variant.
 
     eta_M / eta_E are the normalisations at M_halo = 1e12 Msun; eta_M_beta and
@@ -32,8 +32,21 @@ def build_params(model="carr", eta_M=0.1, eta_E=0.1, eta_Z=0.5,
     p["enable_turbulence"] = model in ("pandya", "pandya-ts", "turbcr")
     p["enable_cosmic_rays"] = (model == "turbcr")
     p["use_pandya_timescales"] = (model == "pandya-ts")
+    if args is not None:
+        p["cooling"], p["cooling_table"] = args.cooling, args.cooling_table
     p.update(extra)
     return p
+
+
+def solver_kwargs(args):
+    """Integration settings shared by all figures."""
+    return dict(rtol=args.rtol, atol=args.atol, max_step=args.max_step)
+
+
+def report_failures(tag, masses, res):
+    """Print the halos whose integration failed (they are NaN in ``res``)."""
+    for Mh in np.asarray(masses)[~res["success"]]:
+        print(f"  ! {tag}: M_halo={Mh:.2e} did not reach z=0 (plotted as a gap)")
 
 
 def model_label(model):

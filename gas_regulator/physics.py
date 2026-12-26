@@ -1,0 +1,249 @@
+"""Right-hand side of the gas-regulator model (Carr+23, Pandya+23 turbulence, cosmic rays).
+
+All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
+every exchange term by name, so the conservation budgets can be checked term by
+term; ``derivatives`` assembles them into the time derivatives of the state.
+
+State (CGS): M_halo, M_CGM, M_ISM, M_star [g]; E_th, E_kin, E_CR [erg];
+M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'pandya' and 'turbcr' models and
+E_CR by 'turbcr' only; they are zero otherwise.
+"""
+import jax.numpy as jnp
+
+from .constants import GYR, K_B, M_SUN, MU, MU_H, YEAR, G
+from .cooling import get_table, simple_cooling
+from .cosmology import rho_crit
+
+MODELS = ("carr", "pandya", "turbcr")
+STATE_KEYS = {
+    "carr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
+    "pandya": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
+    "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
+               "M_Z_CGM", "M_Z_ISM"),
+}
+ENERGY_KEYS = ("E_th", "E_kin", "E_CR")
+
+
+# ---------------------------------------------------------------- halo
+def r_vir(M_halo, z, theta):
+    return (3.0 * M_halo / (4.0 * jnp.pi * theta["Delta_vir"] * rho_crit(z))) ** (1.0 / 3.0)
+
+
+def T_vir(M_halo, rvir):
+    """k T_vir = (mu / 2) G M / r_vir."""
+    return (MU / (2.0 * K_B)) * G * M_halo / rvir
+
+
+def t_ff(M_halo, rvir):
+    """Free-fall time at the mean halo density."""
+    rho_mean = 3.0 * M_halo / (4.0 * jnp.pi * rvir ** 3)
+    return jnp.sqrt(3.0 * jnp.pi / (32.0 * G * rho_mean))
+
+
+def halo_accretion(M_halo, z, theta):
+    """dM_halo/dt [g/s]."""
+    M12 = M_halo / (1e12 * M_SUN)
+    return (theta["halo_accr_norm"] * M_halo * M12 ** theta["halo_accr_M_exp"]
+            * ((1.0 + z) / 3.0) ** theta["halo_accr_z_exp"] / GYR)
+
+
+def nfw_vmax(M_halo, rvir, c_NFW):
+    """(V_max, R_max) of an NFW halo of concentration c_NFW."""
+    v_vir = jnp.sqrt(G * M_halo / rvir)
+    r_max = 2.16 * rvir / c_NFW
+    x = r_max / rvir
+    g_c = jnp.log(1.0 + c_NFW) - c_NFW / (1.0 + c_NFW)
+    cx = c_NFW * x
+    g_cx = jnp.log(1.0 + cx) - cx / (1.0 + cx)
+    return v_vir * jnp.sqrt(g_cx / (x * g_c)), r_max
+
+
+# ---------------------------------------------------------------- CGM
+def rho_0(M_CGM, rvir, theta):
+    """Normalisation of rho(r) = rho_0 (r / r_0)^-alpha holding M_CGM in [r_0, r_vir]."""
+    alpha = theta["alpha"]
+    r0 = theta["r0_fraction"] * rvir
+    x = rvir / r0
+    return M_CGM * (3.0 - alpha) / (4.0 * jnp.pi * r0 ** 3 * (x ** (3.0 - alpha) - 1.0))
+
+
+def cooling_rate(rho0, rvir, T, Z, z, theta, cooling, cooling_table=None):
+    """Radiative loss rate of the CGM [erg/s]: the integral of n_H^2 Lambda over the
+    power-law profile, with Lambda evaluated at r_cool_fraction * r_vir. Net heating
+    (Lambda < 0) is clipped to zero."""
+    alpha = theta["alpha"]
+    r0 = theta["r0_fraction"] * rvir
+    x = rvir / r0
+    nH_char = rho0 * (theta["r_cool_fraction"] * rvir / r0) ** (-alpha) / MU_H
+    if cooling == "simple":
+        lam = simple_cooling(T, theta)
+    else:
+        lam = get_table(cooling_table).cooling(T, nH_char, Z, z)
+    profile = (x ** (3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha)
+    dE = 4.0 * jnp.pi * rho0 ** 2 * r0 ** 3 * (lam / MU_H ** 2) * profile
+    return jnp.maximum(dE, 0.0)
+
+
+def sound_speed(T):
+    return jnp.sqrt(5.0 * K_B * T / (3.0 * MU))
+
+
+def t_dep(M_star, z, theta):
+    """Gas depletion time of the ISM [s]."""
+    m = jnp.maximum(M_star / M_SUN, theta["t_dep_Mstar_floor"])
+    return (theta["t_dep_norm"] * m ** theta["t_dep_M_exp"]
+            * (1.0 + z) ** theta["t_dep_z_exp"] * YEAR)
+
+
+def specific_velocity(E, M):
+    """sqrt(2 E / M); the 1e-20 floor keeps the gradient finite at E = 0."""
+    return jnp.sqrt(2.0 * jnp.maximum(E, 0.0) / M + 1e-20)
+
+
+# ---------------------------------------------------------------- loadings
+def loadings(M_halo_z0, z, theta):
+    """(eta_M, eta_E) for a halo of z = 0 mass M_halo_z0 [g] at redshift z."""
+    m12 = M_halo_z0 / (1e12 * M_SUN)
+    eta_M = theta["eta_M_norm"] * m12 ** (-theta["eta_M_beta"])
+    eta_E = (theta["eta_E_A"] * m12 ** (-theta["eta_E_lambda"])
+             * (1.0 + z) ** theta["eta_E_gamma"])
+    return eta_M, eta_E
+
+
+# ---------------------------------------------------------------- fluxes
+def fluxes(z, s, M_halo_z0, theta, *, model="carr", use_pandya_ts=False,
+           cooling="wiersma", cooling_table=None):
+    """All exchange terms at redshift z for the CGS state dict ``s``.
+
+    Mass rates are in g/s and energy rates in erg/s.
+    """
+    M_halo, M_CGM, M_ISM, M_star = s["M_halo"], s["M_CGM"], s["M_ISM"], s["M_star"]
+    E_th, E_kin, E_CR = s["E_th"], s["E_kin"], s["E_CR"]
+    turbulent = model != "carr"
+    cosmic_rays = model == "turbcr"
+
+    E_total = E_th + E_kin + E_CR
+    T_CGM = (MU / K_B) * (E_th / M_CGM)
+    Z_CGM = s["M_Z_CGM"] / M_CGM
+    Z_ISM = s["M_Z_ISM"] / M_ISM
+    rvir = r_vir(M_halo, z, theta)
+    Tvir = T_vir(M_halo, rvir)
+    e_vir = K_B * Tvir / MU
+    eta_M, eta_E = loadings(M_halo_z0, z, theta)
+
+    dM_halo = halo_accretion(M_halo, z, theta)
+    dE_cool = cooling_rate(rho_0(M_CGM, rvir, theta), rvir, T_CGM, Z_CGM, z, theta,
+                           cooling, cooling_table)
+    dM_SFR = M_ISM / t_dep(M_star, z, theta)
+    dM_wind = eta_M * dM_SFR
+    dE_SN = dM_SFR * theta["E_SN_per_mass"]
+
+    # turbulent dissipation E_kin v_turb / R_turb, and the support velocities
+    if turbulent:
+        v_turb = specific_velocity(E_kin, M_CGM)
+        dE_diss = E_kin * v_turb / (theta["R_turb_fraction"] * rvir)
+    else:
+        v_turb, dE_diss = 0.0, 0.0
+    v_CR = specific_velocity(E_CR, M_CGM) if cosmic_rays else 0.0
+
+    # cooling flow onto the ISM: M_CGM / (t_cool + t_ff)
+    if use_pandya_ts and turbulent:
+        v_max, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
+        tff = (r_max / v_max) * jnp.sqrt(1.0 + (v_turb ** 2 + v_CR ** 2) / v_max ** 2)
+        net_loss = dE_cool - dE_diss
+    else:
+        tff = t_ff(M_halo, rvir)
+        net_loss = dE_cool
+    t_cool = E_th / jnp.maximum(net_loss, E_th * 1e-20)
+    dM_cool = M_CGM / (t_cool + tff)
+
+    # outflow of an over-pressurised CGM: the energy above virial leaves in a
+    # sound-crossing time, carrying mass at the mean specific energy
+    E_excess = jnp.maximum(E_total - e_vir * M_CGM, 0.0)
+    dE_out = E_excess * sound_speed(T_CGM) / rvir
+    dM_out = dE_out * M_CGM / E_total
+
+    # preventive feedback: accretion is suppressed where the outflow carries more
+    # than alpha_prevent times the energy of the unimpeded inflow
+    dE_in_free = e_vir * theta["f_b"] * dM_halo
+    f_prevent = jnp.minimum(
+        theta["alpha_prevent"] * dE_in_free / jnp.maximum(dE_out, 1e-12 * dE_in_free + 1e-300),
+        1.0)
+    dM_in = theta["f_b"] * f_prevent * dM_halo
+    dE_in = e_vir * dM_in
+
+    # split of each energy flux between the thermal, kinetic and CR reservoirs
+    if turbulent:
+        f_acc, f_wind = theta["f_thermal_accretion"], theta["f_thermal_wind"]
+        f_th = E_th / jnp.maximum(E_total, 1e-30)
+        f_kin = E_kin / jnp.maximum(E_total, 1e-30)
+    else:
+        f_acc, f_wind, f_th, f_kin = 1.0, 1.0, 1.0, 0.0
+    if cosmic_rays:
+        dE_wind_CR = theta["eta_CR"] * dE_SN
+        dE_CR_diff = jnp.maximum(E_CR, 0.0) * theta["kappa_CR"] / rvir ** 2
+        f_CR = E_CR / jnp.maximum(E_total, 1e-30)
+    else:
+        dE_wind_CR, dE_CR_diff, f_CR = 0.0, 0.0, 0.0
+
+    return dict(
+        # diagnostics
+        r_vir=rvir, T_vir=Tvir, T_CGM=T_CGM, Z_CGM=Z_CGM, Z_ISM=Z_ISM,
+        eta_M=eta_M, eta_E=eta_E, f_prevent=f_prevent, t_cool=t_cool, t_ff=tff,
+        v_turb=v_turb, v_CR=v_CR,
+        # mass
+        dM_halo=dM_halo, dM_in=dM_in, dM_cool=dM_cool, dM_SFR=dM_SFR,
+        dM_wind=dM_wind, dM_out=dM_out,
+        # energy
+        dE_in_th=f_acc * dE_in, dE_in_kin=(1.0 - f_acc) * dE_in,
+        dE_wind_th=f_wind * eta_E * dE_SN, dE_wind_kin=(1.0 - f_wind) * eta_E * dE_SN,
+        dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, dE_CR_diff=dE_CR_diff,
+        dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out, dE_out_CR=f_CR * dE_out,
+        # metals
+        dMZ_in=theta["Z_IGM"] * dM_in, dMZ_cool=Z_CGM * dM_cool,
+        dMZ_yield_CGM=theta["eta_Z"] * theta["y_SN"] * dM_SFR,
+        dMZ_yield_ISM=(1.0 - theta["eta_Z"]) * theta["y_SN"] * dM_SFR,
+        dMZ_wind=Z_ISM * dM_wind, dMZ_out=Z_CGM * dM_out,
+        dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
+    )
+
+
+def derivatives(f, theta):
+    """Time derivatives of the full CGS state from the flux dict ``f``."""
+    return dict(
+        M_halo=f["dM_halo"],
+        M_CGM=f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_out"],
+        M_ISM=f["dM_cool"] - (1.0 - theta["f_rec"]) * f["dM_SFR"] - f["dM_wind"],
+        M_star=(1.0 - theta["f_rec"]) * f["dM_SFR"],
+        E_th=(f["dE_in_th"] + f["dE_wind_th"] + f["dE_diss"] - f["dE_cool"]
+              - f["dE_out_th"]),
+        E_kin=f["dE_in_kin"] + f["dE_wind_kin"] - f["dE_diss"] - f["dE_out_kin"],
+        E_CR=f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_out_CR"],
+        M_Z_CGM=(f["dMZ_in"] - f["dMZ_cool"] + f["dMZ_yield_CGM"] + f["dMZ_wind"]
+                 - f["dMZ_out"]),
+        M_Z_ISM=(f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"]),
+    )
+
+
+def floor_state(s):
+    """Positivity floors applied to the state before the fluxes are evaluated."""
+    out = dict(s)
+    for k in ("M_CGM", "M_ISM", "M_star"):
+        out[k] = jnp.maximum(s[k], 1e-30 * M_SUN)
+    out["E_th"] = jnp.maximum(s["E_th"], 1e-30)
+    for k in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM"):
+        out[k] = jnp.maximum(s[k], 0.0)
+    return out
+
+
+def initial_state(M_halo_init, z_start, theta):
+    """Seed reservoirs at z_start (CGS): min(1e6 Msun, a small fraction of the halo's
+    baryons) in each of CGM, ISM and stars, at the virial temperature and Z_IGM."""
+    fb_M = theta["f_b"] * M_halo_init
+    M_CGM = jnp.minimum(1e6 * M_SUN, 0.05 * fb_M)
+    M_ISM = jnp.minimum(1e6 * M_SUN, 0.01 * fb_M)
+    M_star = jnp.minimum(1e6 * M_SUN, 0.001 * fb_M)
+    Tvir = T_vir(M_halo_init, r_vir(M_halo_init, z_start, theta))
+    return dict(M_halo=M_halo_init, M_CGM=M_CGM, M_ISM=M_ISM, M_star=M_star,
+                E_th=(K_B * Tvir / MU) * M_CGM, E_kin=0.0 * M_CGM, E_CR=0.0 * M_CGM,
+                M_Z_CGM=theta["Z_IGM"] * M_CGM, M_Z_ISM=theta["Z_IGM"] * M_ISM)

@@ -9,6 +9,7 @@ hybrid  Carr+23 masses and energy with an ISM metal reservoir: a share eta_Z of 
 turb    hybrid with the CGM energy split into thermal and turbulent parts
         (inspired by, but not identical to, Pandya+23).
 turbcr  turb plus a cosmic-ray energy reservoir.
+fire2   Pandya+23 as published, with its FIRE-2 fits; implemented in ``fire2.py``.
 
 All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
 every exchange term by name, so the conservation budgets can be checked term by
@@ -24,13 +25,14 @@ from .constants import GYR, K_B, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-MODELS = ("baseline", "hybrid", "turb", "turbcr")
+MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2")
 STATE_KEYS = {
     "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
     "hybrid": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
     "turb": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
     "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
                "M_Z_CGM", "M_Z_ISM"),
+    "fire2": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
 }
 ENERGY_KEYS = ("E_th", "E_kin", "E_CR")
 

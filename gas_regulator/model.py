@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from . import fire2
 from .constants import GYR, K_B, M_SUN, MU, Z_SUN
 from .cooling import get_table, resolve_table_path
 from .cosmology import age_of_z, hubble, z_of_t
@@ -61,11 +62,17 @@ def _unpack(y, model, e_unit):
     return s
 
 
+def flux_function(model):
+    """The function returning every exchange term of ``model``."""
+    return fire2.fluxes if model == "fire2" else fluxes
+
+
 def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table):
     theta, M_halo_z0, e_unit = args
     s = floor_state(_unpack(y, model, e_unit))
-    f = fluxes(z_of_t(t), s, M_halo_z0, theta, model=model, use_nfw_ts=use_nfw_ts,
-               cooling=cooling, cooling_table=cooling_table)
+    f = flux_function(model)(z_of_t(t), s, M_halo_z0, theta, model=model,
+                             use_nfw_ts=use_nfw_ts, cooling=cooling,
+                             cooling_table=cooling_table)
     d = derivatives(f, theta, model)
     units = _units(model, e_unit)
     return jnp.stack([d[k] / units[k] for k in STATE_KEYS[model]])
@@ -162,7 +169,9 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     out.update(
         E_th=s["E_th"], E_kin=s["E_kin"], E_CR=s["E_CR"],
         E_CGM=s["E_th"] + s["E_kin"] + s["E_CR"],
-        T_CGM=(MU / K_B) * s["E_th"] / M_CGM,
+        # E_th / M is k T / mu, except (3/2) k T / mu in the fire2 model
+        T_CGM=((2.0 / 3.0) * fire2.MU_P23 if model == "fire2" else MU) / K_B
+        * s["E_th"] / M_CGM,
         Z_CGM=s["M_Z_CGM"] / M_CGM / Z_SUN, Z_ISM=s["M_Z_ISM"] / M_ISM / Z_SUN,
         v_turb=jnp.sqrt(2.0 * jnp.maximum(s["E_kin"], 0.0) / M_CGM),
         redshift=save_z, time=age_of_z(save_z) / GYR, success=ok, num_steps=nsteps)

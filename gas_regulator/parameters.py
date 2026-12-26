@@ -6,7 +6,8 @@ with respect to any of them; the entries in ``STATIC_KEYS`` select a model
 variant and must be plain Python values.
 
 The defaults are those of Carr+23. The other models start from ``HYBRID_DEFAULTS``
-for the keys listed there, unless the caller sets them.
+(``fire2`` from ``FIRE2_DEFAULTS``) for the keys listed there, unless the caller sets
+them.
 """
 import jax.numpy as jnp
 
@@ -52,8 +53,17 @@ default_params = {
     "alpha_prevent": 2.0,
     "Z_IGM": 0.01 * Z_SUN,
 
-    # Model: "baseline" (Carr+23 as published) or "hybrid" (adds an ISM metal reservoir)
+    # Model: "baseline" (Carr+23 as published), "hybrid" (adds an ISM metal reservoir)
+    # or "fire2" (Pandya+23 as published)
     "model": "baseline",
+
+    # fire2: multipliers on the FIRE-2 fits of t_dep, eta_M and v_B, and the time
+    # [Gyr] and rate [1/Gyr] at which the eddy scale drops from R_vir to R_max
+    "fire_tdep_scale": 1.0,
+    "fire_eta_M_scale": 1.0,
+    "fire_vB_scale": 1.0,
+    "fire_Rturb_pivot": 7.0,
+    "fire_Rturb_slope": 2.0,
 
     # Turbulence; switching it on selects the hybrid-based "turb" model
     "enable_turbulence": False,
@@ -81,6 +91,8 @@ default_params = {
 # Defaults of every model other than "baseline": the yield this code used before the
 # baseline was made to follow the paper exactly.
 HYBRID_DEFAULTS = {"y_SN": 0.033}
+# Pandya+23: Planck15 baryon fraction, n ~ r^-1.5, yield 0.02 (all of it into the ISM)
+FIRE2_DEFAULTS = {"f_b": 0.158, "alpha": 1.5, "y_SN": 0.02}
 
 STATIC_KEYS = ("model", "enable_turbulence", "use_nfw_timescales", "enable_cosmic_rays",
                "cooling", "cooling_table")
@@ -100,15 +112,22 @@ def split_params(params=None):
         raise KeyError(f"unknown parameter(s) {unknown}; "
                        f"valid keys are {sorted(default_params)}")
     full = {**default_params, **params}
-    if full["model"] not in ("baseline", "hybrid"):
-        raise ValueError(f"model must be 'baseline' or 'hybrid', got {full['model']!r}")
-    if full["enable_cosmic_rays"]:
+    if full["model"] not in ("baseline", "hybrid", "fire2"):
+        raise ValueError("model must be 'baseline', 'hybrid' or 'fire2', "
+                         f"got {full['model']!r}")
+    if full["model"] == "fire2":
+        if full["enable_cosmic_rays"] or full["use_nfw_timescales"]:
+            raise ValueError("the fire2 model has no cosmic-ray or timescale options")
+        model = "fire2"
+    elif full["enable_cosmic_rays"]:
         model = "turbcr"
     elif full["enable_turbulence"]:
         model = "turb"
     else:
         model = full["model"]
-    if model != "baseline":
+    if model == "fire2":
+        full = {**default_params, **FIRE2_DEFAULTS, **params}
+    elif model != "baseline":
         full = {**default_params, **HYBRID_DEFAULTS, **params}
     theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
     if full["cooling"] not in ("wiersma", "simple"):

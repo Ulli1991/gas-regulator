@@ -15,9 +15,10 @@ the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 | `hybrid` | Baseline masses and energy, plus an ISM metal reservoir: a share `eta_Z` of the yield goes to the CGM, the rest to the ISM, and winds carry ISM metals. Default `y_SN = 0.033`. |
 | `turb` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
 | `turbcr` | `turb` plus a cosmic-ray energy reservoir. Not taken from either paper. |
+| `fire2` | Pandya et al. (2023) as published: thermal and turbulent CGM energy with the paper's closures and its fits to the FIRE-2 simulations for the depletion time, wind mass loading and specific energy, inflow metallicity, preventive feedback, thermal fractions and eddy scale. Ignores the `eta_*` loadings. |
 
-Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` and
-`enable_cosmic_rays=True` select `turb` and `turbcr`.
+Select with `params={"model": "baseline" | "hybrid" | "fire2"}`; `enable_turbulence=True`
+and `enable_cosmic_rays=True` select `turb` and `turbcr`.
 
 ### How the baseline compares with the paper
 
@@ -38,6 +39,27 @@ Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` 
   cooling put the full set of `z_*.hdf5` files in `data/cooling_tables/CoolingTables/`
   (picked up automatically when running from the repository) or point
   `GAS_REGULATOR_COOLING_TABLES` at them.
+
+### How `fire2` compares with the paper
+
+- **Equilibrium test (their Section 3.1).** For the paper's z = 0 Milky Way example
+  (`M_vir = 1e12` M☉, `R_vir = 275` kpc, `c = 15`, `M_CGM = 5e10` M☉, `Z = 0.3` Z☉,
+  `R_turb = 0.5 R_vir`, thermal fractions 0.5, `η_M = 0.5`, `v_B = 300` km/s) the
+  thermal and turbulent energies are both stationary at `T_0 = 7.1e5` K and
+  `v_turb = 120` km/s; the paper reads `≈ 8e5` K and `≈ 130` km/s off its Fig. 2.
+  This holds with the cooling rate as printed, `n² Λ` with `n` the total particle
+  density; with `n_H² Λ` the equilibrium moves to `6.3e5` K and 78 km/s.
+- **Not reproducible from the text.** The paper runs on the assembly histories and
+  concentrations of individual FIRE-2 halos. Here the halo grows by the accretion
+  law of the other models and has a constant `c_NFW`, so the time-dependent results
+  can only be compared qualitatively.
+- **Two choices the paper leaves open.** There is no cooling flow while turbulent
+  dissipation exceeds cooling (`t_cool,eff` would be negative). The UV-background
+  suppression uses the characteristic mass of Okamoto et al. (2008): the paper cites
+  the filtering mass of Kravtsov et al. (2004) but quotes values (1e8 M☉ at z = 4,
+  8e9 M☉ at z = 0) that are Okamoto's and 5 to 60 times lower than that fit gives.
+- **Start redshift.** For 1e11 and 1e12 M☉ halos the final stellar mass changes by
+  3% and under 1% between starts at z = 6 and z = 10 (with the full cooling tables).
 
 ## Install
 

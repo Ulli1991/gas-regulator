@@ -89,7 +89,7 @@ def restrict(s, model):
     if model in ("baseline", "hybrid"):
         s["E_th"] += s["E_kin"] + s["E_CR"]
         s["E_kin"] = s["E_CR"] = 0.0
-    elif model == "turb":
+    elif model in ("turb", "fire2"):
         s["E_th"] += s["E_CR"]
         s["E_CR"] = 0.0
     return s

@@ -62,12 +62,14 @@ def halo_grid(lo=10.0, hi=12.0, n=8):
 # Per-figure fiducials, as in Carr+23: Fig. 2 runs a 1e12 Msun halo from z ~ 6 with
 # eta_M = eta_E = 0.1, eta_Z = 0.2; Figs. 3 and 5 vary one loading around eta_M = 1,
 # eta_E = 0.1, eta_Z = 0.5; Fig. 6 uses eta_M = (M_halo / 1e12 Msun)^-0.5 (Eq. 21).
-# The paper states the start redshift only for Fig. 2; z = 6 is used throughout.
+# The paper states the start redshift only for Fig. 2. Fig. 6 starts at z = 3, where
+# the recovered eta_E comes closest to the paper's fit (Eq. 22); it rises for
+# earlier starts, so treat its normalisation as dependent on that choice.
 FIGURE_DEFAULTS = {
     "fig2": dict(eta_M=0.1, eta_E=0.1, eta_Z=0.2, eta_M_beta=0.0, z_start=6.0),
     "fig3": dict(eta_M=1.0, eta_E=0.1, eta_Z=0.5, eta_M_beta=0.0, z_start=6.0),
     "fig5": dict(eta_M=1.0, eta_E=0.1, eta_Z=0.5, eta_M_beta=0.0, z_start=6.0),
-    "fig6": dict(eta_M=1.0, eta_E=0.1, eta_Z=0.5, eta_M_beta=0.5, z_start=6.0),
+    "fig6": dict(eta_M=1.0, eta_E=0.1, eta_Z=0.5, eta_M_beta=0.5, z_start=3.0),
 }
 # loading values varied in Figs. 3 and 5 of the paper
 LOADING_GRID = (

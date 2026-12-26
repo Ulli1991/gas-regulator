@@ -56,7 +56,7 @@ def _units(model, e_unit):
 def _unpack(y, model, e_unit):
     units = _units(model, e_unit)
     s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in ENERGY_KEYS:
+    for k in (*ENERGY_KEYS, "M_Z_ISM"):
         s.setdefault(k, jnp.zeros_like(s["M_halo"]))
     return s
 
@@ -66,7 +66,7 @@ def _vector_field(t, y, args, *, model, use_pandya_ts, cooling, cooling_table):
     s = floor_state(_unpack(y, model, e_unit))
     f = fluxes(z_of_t(t), s, M_halo_z0, theta, model=model, use_pandya_ts=use_pandya_ts,
                cooling=cooling, cooling_table=cooling_table)
-    d = derivatives(f, theta)
+    d = derivatives(f, theta, model)
     units = _units(model, e_unit)
     return jnp.stack([d[k] / units[k] for k in STATE_KEYS[model]])
 
@@ -171,8 +171,11 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
 
 def _to_numpy(out, model, params, table):
     res = {k: np.asarray(v) for k, v in out.items()}
-    if model == "carr":
+    if model in ("baseline", "hybrid"):
         for k in ("E_th", "E_kin", "v_turb"):
+            del res[k]
+    if model == "baseline":
+        for k in ("M_Z_ISM", "Z_ISM"):
             del res[k]
     if model != "turbcr":
         del res["E_CR"]

@@ -35,7 +35,8 @@ def test_interpolation_reproduces_the_table_nodes(raw):
     table = cooling.get_table(cooling.BUNDLED_TABLE)
     for _ in range(40):
         i, j = RNG.integers(0, 352), RNG.integers(0, 81)
-        hhe, met = (float(x) for x in table.components(float(raw["T"][i]), float(raw["nH"][j]), 0.0))
+        T, nH = float(raw["T"][i]), float(raw["nH"][j])
+        hhe, met = (float(x) for x in table.components(T, nH, 0.0))
         assert hhe == pytest.approx(raw["hhe"][i, j], rel=1e-9, abs=1e-40)
         assert met == pytest.approx(raw["metals"][i, j], rel=1e-9, abs=1e-40)
 
@@ -118,4 +119,6 @@ def test_simple_cooling_is_a_continuous_broken_power_law():
     assert lam(1e6) == pytest.approx(1e-22)
     assert lam(Tt * (1 - 1e-9)) == pytest.approx(lam(Tt * (1 + 1e-9)), rel=1e-6)
     assert lam(4e6) / lam(1e6) == pytest.approx(4 ** 0.5)
-    assert lam(1e4) / lam(1e5) == pytest.approx(10 ** 0.7)
+    cut = lambda T: T ** 4 / (T ** 4 + 1e16)  # noqa: E731
+    assert lam(1e4) / lam(1e5) == pytest.approx(10 ** 0.7 * cut(1e4) / cut(1e5))
+    assert cut(1e4) == 0.5 and lam(1e3) < 1e-2 * lam(1e4)     # no cooling runaway

@@ -131,10 +131,12 @@ def simple_cooling(T, theta):
 
     A crude stand-in for testing and for runs without tables:
     Lambda = Lambda_norm (T / T_norm)^alpha_cool_high above T_transition and
-    falls with slope alpha_cool_low below it.
+    follows slope alpha_cool_low below it, cut off below ~1e4 K (as atomic cooling
+    is) so that a cooling CGM settles there instead of running away to T = 0.
     """
     L_tr = theta["Lambda_norm"] * (theta["T_transition"] / theta["T_norm"]) \
         ** theta["alpha_cool_high"]
     x = T / theta["T_transition"]
     slope = jnp.where(x > 1.0, theta["alpha_cool_high"], theta["alpha_cool_low"])
-    return L_tr * x ** slope
+    cutoff = T ** 4 / (T ** 4 + 1e4 ** 4)
+    return L_tr * x ** slope * cutoff

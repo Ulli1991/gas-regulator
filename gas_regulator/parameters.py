@@ -4,6 +4,9 @@ Every entry of ``default_params`` is read by the model. The numeric entries are
 passed to the solver as traced JAX values, so the solution can be differentiated
 with respect to any of them; the entries in ``STATIC_KEYS`` select a model
 variant and must be plain Python values.
+
+The defaults are those of Carr+23. The other models start from ``HYBRID_DEFAULTS``
+for the keys listed there, unless the caller sets them.
 """
 import jax.numpy as jnp
 
@@ -37,14 +40,22 @@ default_params = {
     "eta_E_lambda": 0.65,
     "eta_E_gamma": 0.0,
     "eta_Z": 0.5,                 # fraction of new metals launched into the CGM
-    "y_SN": 0.033,                # gross metal yield per stellar mass formed
+    "y_SN": 0.02,                 # metal yield per stellar mass formed (Carr+23 Eq. 20)
     "E_SN_per_mass": 1e51 / (100 * M_SUN),    # erg / g of stars formed
+
+    # Initial CGM mass as a fraction of f_b * M_halo(z_start). Carr+23 gives no
+    # initial conditions but describes reservoirs that grow steeply from little gas,
+    # so the default 0 starts from small seeds; 1 starts with the full baryon share.
+    "f_CGM_init": 0.0,
 
     # Preventive feedback and the IGM
     "alpha_prevent": 2.0,
     "Z_IGM": 0.01 * Z_SUN,
 
-    # Turbulence (Pandya+23 extension)
+    # Model: "baseline" (Carr+23 as published) or "hybrid" (adds an ISM metal reservoir)
+    "model": "baseline",
+
+    # Turbulence; switching it on selects the hybrid-based "pandya" model
     "enable_turbulence": False,
     "f_thermal_accretion": 0.5,   # thermal share of the accretion energy
     "f_thermal_wind": 0.5,        # thermal share of the wind energy eta_E
@@ -52,7 +63,7 @@ default_params = {
     "c_NFW": 10.0,
     "use_pandya_timescales": False,   # NFW free-fall time and dissipation in t_cool
 
-    # Cosmic rays
+    # Cosmic rays; switching them on selects the hybrid-based "turbcr" model
     "enable_cosmic_rays": False,
     "eta_CR": 0.1,                # CR energy loading, in addition to eta_E
     "kappa_CR": 3e28,             # cm^2 / s
@@ -67,7 +78,11 @@ default_params = {
     "T_transition": 10 ** 5.5,    # K
 }
 
-STATIC_KEYS = ("enable_turbulence", "use_pandya_timescales", "enable_cosmic_rays",
+# Defaults of every model other than "baseline": the yield this code used before the
+# baseline was made to follow the paper exactly.
+HYBRID_DEFAULTS = {"y_SN": 0.033}
+
+STATIC_KEYS = ("model", "enable_turbulence", "use_pandya_timescales", "enable_cosmic_rays",
                "cooling", "cooling_table")
 THETA_KEYS = tuple(k for k in default_params if k not in STATIC_KEYS)
 
@@ -79,20 +94,23 @@ def split_params(params=None):
     Missing keys take their defaults; unknown keys are an error, so a misspelt
     parameter cannot be silently ignored.
     """
-    full = dict(default_params)
-    if params is not None:
-        unknown = sorted(set(params) - set(default_params))
-        if unknown:
-            raise KeyError(f"unknown parameter(s) {unknown}; "
-                           f"valid keys are {sorted(default_params)}")
-        full.update(params)
-    theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
+    params = dict(params or {})
+    unknown = sorted(set(params) - set(default_params))
+    if unknown:
+        raise KeyError(f"unknown parameter(s) {unknown}; "
+                       f"valid keys are {sorted(default_params)}")
+    full = {**default_params, **params}
+    if full["model"] not in ("baseline", "hybrid"):
+        raise ValueError(f"model must be 'baseline' or 'hybrid', got {full['model']!r}")
     if full["enable_cosmic_rays"]:
         model = "turbcr"
     elif full["enable_turbulence"]:
         model = "pandya"
     else:
-        model = "carr"
+        model = full["model"]
+    if model != "baseline":
+        full = {**default_params, **HYBRID_DEFAULTS, **params}
+    theta = {k: jnp.asarray(full[k], dtype=jnp.float64) for k in THETA_KEYS}
     if full["cooling"] not in ("wiersma", "simple"):
         raise ValueError(f"cooling must be 'wiersma' or 'simple', got {full['cooling']!r}")
     return (theta, model, bool(full["use_pandya_timescales"]), full["cooling"],

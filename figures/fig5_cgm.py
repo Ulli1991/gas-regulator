@@ -10,18 +10,14 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from gas_regulator import run_halo_grid
+from gas_regulator import default_params, run_halo_grid
 
-from ._common import build_params, model_label, report_failures, solver_kwargs
+from ._common import LOADING_GRID, build_params, model_label, report_failures, solver_kwargs
 
 NAME = "fig5"
 DESCRIPTION = "CGM mass fraction and metallicity vs halo mass"
 
-PANELS = [
-    ("eta_M", r"$\eta_M$", [0.1, 1.0, 10.0, 100.0]),
-    ("eta_E", r"$\eta_E$", [0.01, 0.1, 0.5, 1.0]),
-    ("eta_Z", r"$\eta_Z$", [0.1, 0.5, 1.0]),
-]
+PANELS = LOADING_GRID
 
 
 def _run(masses, fid, key, val, args):
@@ -30,7 +26,7 @@ def _run(masses, fid, key, val, args):
     params = build_params(model=args.model, args=args, **kw)
     res = run_halo_grid(masses, args.z_start, 0.0, params=params, **solver_kwargs(args))
     report_failures(f"{key}={val}", masses, res)
-    return res["M_CGM"][:, -1] / (params["f_b"] * masses), res["Z_CGM"][:, -1]
+    return res["M_CGM"][:, -1] / (default_params["f_b"] * masses), res["Z_CGM"][:, -1]
 
 
 def generate(args):

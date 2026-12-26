@@ -1,12 +1,22 @@
-"""Right-hand side of the gas-regulator model (Carr+23, Pandya+23 turbulence, cosmic rays).
+"""Right-hand side of the gas-regulator model.
+
+Models
+------
+baseline  Carr+23 as published: thermal CGM, metals by their Eq. 20 (no ISM metal
+        reservoir; the CGM receives eta_Z y_SN SFR directly).
+hybrid  Carr+23 masses and energy with an ISM metal reservoir: a share eta_Z of the
+        yield goes to the CGM, the rest to the ISM, and winds carry ISM metals.
+pandya  hybrid with the CGM energy split into thermal and turbulent parts
+        (inspired by, but not identical to, Pandya+23).
+turbcr  pandya plus a cosmic-ray energy reservoir.
 
 All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
 every exchange term by name, so the conservation budgets can be checked term by
 term; ``derivatives`` assembles them into the time derivatives of the state.
 
 State (CGS): M_halo, M_CGM, M_ISM, M_star [g]; E_th, E_kin, E_CR [erg];
-M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'pandya' and 'turbcr' models and
-E_CR by 'turbcr' only; they are zero otherwise.
+M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'pandya' and 'turbcr' models,
+E_CR by 'turbcr' only and M_Z_ISM by all but 'baseline'; they are zero otherwise.
 """
 import jax.numpy as jnp
 
@@ -14,9 +24,10 @@ from .constants import GYR, K_B, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-MODELS = ("carr", "pandya", "turbcr")
+MODELS = ("baseline", "hybrid", "pandya", "turbcr")
 STATE_KEYS = {
-    "carr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
+    "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
+    "hybrid": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
     "pandya": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
     "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
                "M_Z_CGM", "M_Z_ISM"),
@@ -111,7 +122,7 @@ def loadings(M_halo_z0, z, theta):
 
 
 # ---------------------------------------------------------------- fluxes
-def fluxes(z, s, M_halo_z0, theta, *, model="carr", use_pandya_ts=False,
+def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_pandya_ts=False,
            cooling="wiersma", cooling_table=None):
     """All exchange terms at redshift z for the CGS state dict ``s``.
 
@@ -119,13 +130,14 @@ def fluxes(z, s, M_halo_z0, theta, *, model="carr", use_pandya_ts=False,
     """
     M_halo, M_CGM, M_ISM, M_star = s["M_halo"], s["M_CGM"], s["M_ISM"], s["M_star"]
     E_th, E_kin, E_CR = s["E_th"], s["E_kin"], s["E_CR"]
-    turbulent = model != "carr"
+    turbulent = model in ("pandya", "turbcr")
     cosmic_rays = model == "turbcr"
+    ism_metals = model != "baseline"
 
     E_total = E_th + E_kin + E_CR
     T_CGM = (MU / K_B) * (E_th / M_CGM)
     Z_CGM = s["M_Z_CGM"] / M_CGM
-    Z_ISM = s["M_Z_ISM"] / M_ISM
+    Z_ISM = s["M_Z_ISM"] / M_ISM if ism_metals else 0.0
     rvir = r_vir(M_halo, z, theta)
     Tvir = T_vir(M_halo, rvir)
     e_vir = K_B * Tvir / MU
@@ -202,14 +214,17 @@ def fluxes(z, s, M_halo_z0, theta, *, model="carr", use_pandya_ts=False,
         # metals
         dMZ_in=theta["Z_IGM"] * dM_in, dMZ_cool=Z_CGM * dM_cool,
         dMZ_yield_CGM=theta["eta_Z"] * theta["y_SN"] * dM_SFR,
-        dMZ_yield_ISM=(1.0 - theta["eta_Z"]) * theta["y_SN"] * dM_SFR,
+        dMZ_yield_ISM=((1.0 - theta["eta_Z"]) * theta["y_SN"] * dM_SFR
+                       if ism_metals else 0.0),
         dMZ_wind=Z_ISM * dM_wind, dMZ_out=Z_CGM * dM_out,
         dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
     )
 
 
-def derivatives(f, theta):
-    """Time derivatives of the full CGS state from the flux dict ``f``."""
+def derivatives(f, theta, model="hybrid"):
+    """Time derivatives of the full CGS state from the flux dict ``f``. In the
+    'baseline' model the metals that cool onto the ISM are not followed further."""
+    ism_metals = model != "baseline"
     return dict(
         M_halo=f["dM_halo"],
         M_CGM=f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_out"],
@@ -221,7 +236,8 @@ def derivatives(f, theta):
         E_CR=f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_out_CR"],
         M_Z_CGM=(f["dMZ_in"] - f["dMZ_cool"] + f["dMZ_yield_CGM"] + f["dMZ_wind"]
                  - f["dMZ_out"]),
-        M_Z_ISM=(f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"]),
+        M_Z_ISM=((f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"])
+                 if ism_metals else 0.0 * f["dMZ_cool"]),
     )
 
 
@@ -237,10 +253,11 @@ def floor_state(s):
 
 
 def initial_state(M_halo_init, z_start, theta):
-    """Seed reservoirs at z_start (CGS): min(1e6 Msun, a small fraction of the halo's
-    baryons) in each of CGM, ISM and stars, at the virial temperature and Z_IGM."""
+    """Reservoirs at z_start (CGS). The CGM holds f_CGM_init of the halo's baryon
+    share f_b M_halo (but at least a seed of min(1e6 Msun, 5% of that share)); ISM
+    and stars start from small seeds. Gas is at the virial temperature and Z_IGM."""
     fb_M = theta["f_b"] * M_halo_init
-    M_CGM = jnp.minimum(1e6 * M_SUN, 0.05 * fb_M)
+    M_CGM = jnp.maximum(theta["f_CGM_init"] * fb_M, jnp.minimum(1e6 * M_SUN, 0.05 * fb_M))
     M_ISM = jnp.minimum(1e6 * M_SUN, 0.01 * fb_M)
     M_star = jnp.minimum(1e6 * M_SUN, 0.001 * fb_M)
     Tvir = T_vir(M_halo_init, r_vir(M_halo_init, z_start, theta))

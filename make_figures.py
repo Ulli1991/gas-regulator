@@ -17,14 +17,15 @@ Figures
 
 Model variants (--model)
 ------------------------
-    carr        Carr+23 thermal-only CGM (default)
-    pandya      Pandya+23 turbulence extension (tracks E_th + E_kin; Carr timescales)
-    pandya-ts   Pandya turbulence with Pandya NFW/dissipation timescales (opt-in)
-    turbcr      turbulence + cosmic-ray transport extension
+    baseline    the Carr+23 equations as published (default)
+    hybrid      baseline with an ISM metal reservoir
+    pandya      hybrid with thermal + turbulent CGM energy
+    pandya-ts   pandya with NFW free-fall time and dissipation in t_cool
+    turbcr      pandya + cosmic-ray energy reservoir
 
 Examples
 --------
-    python make_figures.py fig3 --model carr
+    python make_figures.py fig3 --model baseline
     python make_figures.py fig2 --model pandya --eta-E 0.3
     python make_figures.py fig6 --out myplots/
     python make_figures.py all  --model pandya
@@ -44,7 +45,7 @@ def build_parser():
     p.add_argument("figure", choices=choices,
                    help="which figure to generate: " +
                         ", ".join(f"{k} ({m.DESCRIPTION})" for k, m in FIGURES.items()))
-    p.add_argument("--model", choices=MODELS, default="carr",
+    p.add_argument("--model", choices=MODELS, default="baseline",
                    help="model variant")
     # loadings default to None -> per-figure fiducials (see figures/_common.py)
     p.add_argument("--eta-M", dest="eta_M", type=float, default=None,

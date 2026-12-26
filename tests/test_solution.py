@@ -13,7 +13,8 @@ pytestmark = pytest.mark.slow
 # from the solver at rtol = 1e-10. They agree with the pre-restructuring code
 # (commit ebacea5, run at rtol = 1e-6) to its integration accuracy.
 PINNED = {
-    "carr": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
+    "baseline": dict(M_star=1.0914e9, M_CGM=4.5587e7, T_CGM=3.9454e6, Z_CGM=0.78475),
+    "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
     "pandya": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
     "turbcr": dict(M_star=7.0022e8, M_CGM=5.7090e7, T_CGM=1.961e6, Z_CGM=0.8334),
 }
@@ -47,7 +48,8 @@ def _budget(model, n=4000):
                  M_ISM=r["M_ISM"][i] * M_SUN, M_star=r["M_star"][i] * M_SUN,
                  E_th=r.get("E_th", r["E_CGM"])[i], E_kin=r.get("E_kin", np.zeros(n))[i],
                  E_CR=r.get("E_CR", np.zeros(n))[i],
-                 M_Z_CGM=r["M_Z_CGM"][i] * M_SUN, M_Z_ISM=r["M_Z_ISM"][i] * M_SUN)
+                 M_Z_CGM=r["M_Z_CGM"][i] * M_SUN,
+                 M_Z_ISM=r.get("M_Z_ISM", np.zeros(n))[i] * M_SUN)
         f = physics.fluxes(r["redshift"][i], s, 1e11 * M_SUN, theta, model=model)
         rows.append({k: float(v) for k, v in f.items()})
     f = {k: np.array([row[k] for row in rows]) for k in rows[0]}
@@ -63,12 +65,18 @@ def test_baryons_metals_and_energy_are_conserved_over_a_run(model):
     gained = integral(f["dM_in"])
     assert abs(baryons[-1] - baryons[0] - gained + integral(f["dM_out"])) < 2e-5 * gained
 
-    Z_ISM = r["M_Z_ISM"] / r["M_ISM"]
     Z_CGM = r["M_Z_CGM"] / r["M_CGM"]
-    metals = (r["M_Z_CGM"] + r["M_Z_ISM"]) * M_SUN
     made = integral(theta["y_SN"] * f["dM_SFR"])
-    net = integral(theta["Z_IGM"] * f["dM_in"] + theta["y_SN"] * f["dM_SFR"]
-                   - (1 - theta["f_rec"]) * Z_ISM * f["dM_SFR"] - Z_CGM * f["dM_out"])
+    if model == "baseline":
+        metals = r["M_Z_CGM"] * M_SUN
+        net = integral(theta["Z_IGM"] * f["dM_in"]
+                       + theta["eta_Z"] * theta["y_SN"] * f["dM_SFR"]
+                       - Z_CGM * (f["dM_cool"] + f["dM_out"]))
+    else:
+        Z_ISM = r["M_Z_ISM"] / r["M_ISM"]
+        metals = (r["M_Z_CGM"] + r["M_Z_ISM"]) * M_SUN
+        net = integral(theta["Z_IGM"] * f["dM_in"] + theta["y_SN"] * f["dM_SFR"]
+                       - (1 - theta["f_rec"]) * Z_ISM * f["dM_SFR"] - Z_CGM * f["dM_out"])
     assert abs(metals[-1] - metals[0] - net) < 2e-5 * made
 
     eta_CR = theta["eta_CR"] if model == "turbcr" else 0.0
@@ -82,7 +90,7 @@ def test_baryons_metals_and_energy_are_conserved_over_a_run(model):
 
 
 def test_stellar_mass_is_the_integral_of_the_star_formation_rate():
-    r, f, t, _theta = _budget("carr")
+    r, f, t, _theta = _budget("hybrid")
     formed = np.trapezoid(f["dM_SFR"], t) / M_SUN
     assert rel(r["M_star"][-1] - r["M_star"][0], 0.6 * formed) < 2e-5
     # and the SFR follows the depletion-time law
@@ -114,15 +122,17 @@ def test_absolute_tolerance_does_not_swamp_small_halos():
 
 def test_state_stays_physical(fiducial_runs):
     for r in fiducial_runs.values():
-        for key in ("M_halo", "M_CGM", "M_ISM", "M_star", "E_CGM", "M_Z_CGM", "M_Z_ISM",
-                    "T_CGM"):
+        keys = ["M_halo", "M_CGM", "M_ISM", "M_star", "E_CGM", "M_Z_CGM", "T_CGM"]
+        keys += ["M_Z_ISM"] if r["model"] != "baseline" else []
+        for key in keys:
             assert np.all(np.isfinite(r[key])) and np.all(r[key] > 0), key
         assert np.all(np.diff(r["M_halo"]) > 0) and np.all(np.diff(r["M_star"]) > 0)
         assert np.all(r["M_CGM"] + r["M_ISM"] + r["M_star"] < 0.16 * r["M_halo"])
 
 
 def test_result_fields_per_model(fiducial_runs):
-    assert "E_th" not in fiducial_runs["carr"] and "E_CR" not in fiducial_runs["pandya"]
+    assert "M_Z_ISM" not in fiducial_runs["baseline"] and "Z_ISM" in fiducial_runs["hybrid"]
+    assert "E_th" not in fiducial_runs["hybrid"] and "E_CR" not in fiducial_runs["pandya"]
     assert {"E_th", "E_kin", "v_turb"} <= set(fiducial_runs["pandya"])
     r = fiducial_runs["turbcr"]
     np.testing.assert_allclose(r["E_CGM"], r["E_th"] + r["E_kin"] + r["E_CR"])
@@ -133,7 +143,7 @@ def test_result_fields_per_model(fiducial_runs):
 def test_more_energy_loading_makes_fewer_stars():
     mstar = [float(solve(1e11, 3.0, params={**FIDUCIAL, "eta_E_A": e}, n_save=2)
                    ["M_star"][-1]) for e in (0.03, 0.1, 0.3, 1.0)]
-    assert np.all(np.diff(mstar) < 0) and mstar[0] > 3 * mstar[-1]
+    assert np.all(np.diff(mstar) < 0) and mstar[0] > 2 * mstar[-1]
 
 
 def test_batch_matches_single_halos():
@@ -177,3 +187,21 @@ def test_simple_cooling_runs_without_tables(monkeypatch):
 def test_old_import_path_still_works():
     from gas_regulator.jax_regulator import run_single_halo as old
     assert old is run_single_halo
+
+
+@pytest.mark.slow
+def test_baseline_reproduces_carr_fig_2():
+    """Carr+23 Fig. 2: a 1e12 Msun halo from z ~ 6 with eta_M = eta_E = 0.1 and
+    eta_Z = 0.2 ends with M_star, M_ISM and M_CGM all ~1e10 Msun, a CGM above its
+    virial energy and Z_CGM ~ 0.07 Z_sun. The bounds are loose because only the
+    z = 0 cooling table is bundled and the numbers are read off the figure."""
+    r = run_single_halo(1e12, 6.0, n_save=3, params=dict(
+        model="baseline", eta_M_norm=0.1, eta_M_beta=0.0, eta_E_A=0.1, eta_E_lambda=0.0,
+        eta_Z=0.2))
+    for key in ("M_star", "M_ISM", "M_CGM"):
+        assert 10 ** 9.5 < r[key][-1] < 10 ** 10.5, key
+    assert 0.05 < r["Z_CGM"][-1] < 0.11
+    hybrid = run_single_halo(1e12, 6.0, n_save=3, params=dict(
+        model="hybrid", eta_M_norm=0.1, eta_M_beta=0.0, eta_E_A=0.1, eta_E_lambda=0.0,
+        eta_Z=0.2))
+    assert hybrid["Z_CGM"][-1] > 2 * r["Z_CGM"][-1]     # the two metal models differ

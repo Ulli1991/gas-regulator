@@ -15,11 +15,11 @@ ACTIVE_IN = {
     "alpha_cool_high": "simple", "T_transition": "simple",
 }
 VARIANT = {
-    "carr": dict(model="carr", use_pandya_ts=False, cooling="wiersma"),
+    "hybrid": dict(model="hybrid", use_pandya_ts=False, cooling="wiersma"),
     "pandya": dict(model="pandya", use_pandya_ts=False, cooling="wiersma"),
     "pandya-ts": dict(model="pandya", use_pandya_ts=True, cooling="wiersma"),
     "turbcr": dict(model="turbcr", use_pandya_ts=False, cooling="wiersma"),
-    "simple": dict(model="carr", use_pandya_ts=False, cooling="simple"),
+    "simple": dict(model="hybrid", use_pandya_ts=False, cooling="simple"),
 }
 
 
@@ -32,9 +32,9 @@ def test_parameter_table_is_complete():
 def test_every_numeric_parameter_changes_the_right_hand_side(key):
     """Perturb one parameter by 20 per cent: some flux must move. Catches a
     parameter that is defined but never read."""
-    variant = VARIANT[ACTIVE_IN.get(key, "carr")]
+    variant = VARIANT[ACTIVE_IN.get(key, "hybrid")]
     rng = np.random.default_rng(3)
-    base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5}
+    base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5}
     moved = False
     for hot in (True, False, True, False):
         z, s = random_state(rng, hot=hot)
@@ -47,7 +47,8 @@ def test_every_numeric_parameter_changes_the_right_hand_side(key):
         for factor in (1.0, 1.2):
             theta = split_params({**base, key: base[key] * factor})[0]
             f = physics.fluxes(z, s, 3e11 * M_SUN, theta, **variant)
-            d = physics.derivatives(f, theta)
+            d = physics.derivatives(f, theta, variant["model"])
+            d["ic"] = physics.initial_state(s["M_halo"], z, theta)["M_CGM"]
             out.append(np.array([float(v) for v in d.values()]))
         moved |= bool(np.any(np.abs(out[1] - out[0]) > 1e-9 * np.abs(out[0])))
     assert moved, f"parameter {key!r} has no effect on the model"
@@ -61,7 +62,8 @@ def test_unknown_parameters_are_rejected():
 
 
 @pytest.mark.parametrize("flags,model,ts", [
-    (dict(), "carr", False),
+    (dict(), "baseline", False),
+    (dict(model="hybrid"), "hybrid", False),
     (dict(enable_turbulence=True), "pandya", False),
     (dict(enable_turbulence=True, use_pandya_timescales=True), "pandya", True),
     (dict(enable_cosmic_rays=True), "turbcr", False),

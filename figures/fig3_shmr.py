@@ -15,16 +15,12 @@ import matplotlib.pyplot as plt
 
 from gas_regulator import run_halo_grid
 
-from ._common import build_params, model_label, report_failures, solver_kwargs
+from ._common import LOADING_GRID, build_params, model_label, report_failures, solver_kwargs
 
 NAME = "fig3"
 DESCRIPTION = "Stellar-to-halo mass relation, sensitivity to eta_M/eta_E/eta_Z"
 
-PANELS = [
-    ("eta_M", r"$\eta_M$", [0.1, 1.0, 10.0, 100.0]),
-    ("eta_E", r"$\eta_E$", [0.01, 0.1, 0.5, 1.0]),
-    ("eta_Z", r"$\eta_Z$", [0.1, 0.5, 1.0]),
-]
+PANELS = LOADING_GRID
 
 
 def _shmr(masses, fid, vary_key, vary_val, args):

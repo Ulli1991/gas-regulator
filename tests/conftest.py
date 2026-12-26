@@ -23,9 +23,10 @@ MU_H = M_P / 0.75
 H0 = 70.0 * 1e5 / (1e6 * PC)
 OMEGA_M, OMEGA_L = 0.3, 0.7
 
-MODELS = ("carr", "pandya", "turbcr")
+MODELS = ("baseline", "hybrid", "pandya", "turbcr")
 MODEL_FLAGS = {
-    "carr": dict(),
+    "baseline": dict(model="baseline"),
+    "hybrid": dict(model="hybrid"),
     "pandya": dict(enable_turbulence=True),
     "turbcr": dict(enable_turbulence=True, enable_cosmic_rays=True),
 }
@@ -77,7 +78,9 @@ def random_state(rng, hot=None):
 def restrict(s, model):
     """Zero the energy reservoirs a model does not evolve, keeping E_total."""
     s = dict(s)
-    if model == "carr":
+    if model == "baseline":
+        s["M_Z_ISM"] = 0.0
+    if model in ("baseline", "hybrid"):
         s["E_th"] += s["E_kin"] + s["E_CR"]
         s["E_kin"] = s["E_CR"] = 0.0
     elif model == "pandya":

@@ -45,7 +45,7 @@ CASES = [(m, ts) for m in MODELS for ts in (False, True)]
 def evaluate(model, z, s, M0, theta, use_ts=False, cooling="simple"):
     f = P.fluxes(z, s, M0, theta, model=model, use_pandya_ts=use_ts, cooling=cooling)
     f = {k: float(v) for k, v in f.items()}
-    d = {k: float(v) for k, v in P.derivatives(f, theta).items()}
+    d = {k: float(v) for k, v in P.derivatives(f, theta, model).items()}
     return f, d
 
 
@@ -69,8 +69,13 @@ def test_baryons_metals_and_energy_balance(model, use_ts, cooling):
         baryons = mdot_in - f["dM_out"]
         assert rel(d["M_CGM"] + d["M_ISM"] + d["M_star"], baryons) < 1e-11
 
-        metals = (theta["Z_IGM"] * mdot_in + theta["y_SN"] * sfr
-                  - (1 - theta["f_rec"]) * Z_ISM * sfr - Z_CGM * f["dM_out"])
+        if model == "baseline":    # Carr+23 Eq. 20: the CGM is the only metal reservoir
+            metals = (theta["Z_IGM"] * mdot_in + theta["eta_Z"] * theta["y_SN"] * sfr
+                      - Z_CGM * (f["dM_cool"] + f["dM_out"]))
+            assert d["M_Z_ISM"] == 0.0
+        else:
+            metals = (theta["Z_IGM"] * mdot_in + theta["y_SN"] * sfr
+                      - (1 - theta["f_rec"]) * Z_ISM * sfr - Z_CGM * f["dM_out"])
         assert rel(d["M_Z_CGM"] + d["M_Z_ISM"], metals) < 1e-10
 
         eta_CR = theta["eta_CR"] if model == "turbcr" else 0.0
@@ -102,7 +107,23 @@ def test_each_reservoir_exchanges_what_the_other_receives(model):
         assert d["M_halo"] == f["dM_halo"]
 
 
-@pytest.mark.parametrize("model", MODELS)
+def test_baseline_metals_follow_carr_eq_20():
+    """Mdot_Z,CGM = eta_Z y_SN SFR + Z_IGM Mdot_in - Z_CGM (Mdot_cool + Mdot_out), with
+    y_SN = 0.02 by default, no ISM metal reservoir and no metals carried by the wind."""
+    assert theta_of()["y_SN"] == 0.02
+    assert "M_Z_ISM" not in P.STATE_KEYS["baseline"]
+    theta = theta_of(eta_Z=0.2, eta_M_norm=3.0)
+    for z, s, M0 in draws("baseline"):
+        f, d = evaluate("baseline", z, s, M0, theta)
+        Z_CGM = s["M_Z_CGM"] / s["M_CGM"]
+        want = (0.2 * 0.02 * f["dM_SFR"] + 0.01 * 0.0134 * f["dM_in"]
+                - Z_CGM * (f["dM_cool"] + f["dM_out"]))
+        scale = Z_CGM * f["dM_cool"] + 0.02 * f["dM_SFR"]
+        assert abs(d["M_Z_CGM"] - want) < 1e-11 * scale
+        assert f["dMZ_wind"] == 0.0 and f["dMZ_yield_ISM"] == 0.0
+
+
+@pytest.mark.parametrize("model", [m for m in MODELS if m != "baseline"])
 def test_metal_fluxes_carry_the_metallicity_of_their_source(model):
     theta = theta_of(eta_Z=0.3)
     for z, s, M0 in draws(model):
@@ -143,8 +164,8 @@ def test_dissipation_moves_kinetic_energy_to_heat(model):
 
 def test_carr_model_has_no_kinetic_or_cosmic_ray_terms():
     theta = theta_of()
-    for z, s, M0 in draws("carr"):
-        f, d = evaluate("carr", z, s, M0, theta)
+    for z, s, M0 in draws("hybrid"):
+        f, d = evaluate("hybrid", z, s, M0, theta)
         assert d["E_kin"] == 0.0 and d["E_CR"] == 0.0
         assert f["dE_diss"] == 0.0 and f["dE_wind_CR"] == 0.0
 
@@ -177,7 +198,7 @@ def test_overpressure_outflow_and_preventive_feedback(model):
 
 def test_halo_and_virial_closures():
     theta = theta_of()
-    for z, s, _ in draws("carr"):
+    for z, s, _ in draws("hybrid"):
         M = s["M_halo"]
         r_vir, e_vir = virial(M, z)
         assert rel(float(P.r_vir(M, z, theta)), r_vir) < 1e-12
@@ -222,6 +243,7 @@ def test_density_profile_holds_the_cgm_mass_and_sets_the_cooling_rate(alpha):
     mass, _ = quad(lambda r: 4 * np.pi * r ** 2 * rho(r), r0, r_vir, epsrel=1e-12)
     assert rel(mass, M_CGM) < 1e-10
     lam = theta["Lambda_norm"] * (T / theta["T_norm"]) ** theta["alpha_cool_high"]
+    lam *= T ** 4 / (T ** 4 + 1e16)      # cut-off below ~1e4 K
     want, _ = quad(lambda r: 4 * np.pi * r ** 2 * (rho(r) / MU_H) ** 2 * lam, r0, r_vir,
                    epsrel=1e-12)
     got = float(P.cooling_rate(rho0, r_vir, T, 0.01, 0.0, theta, "simple"))
@@ -291,6 +313,11 @@ def test_initial_state_is_virialised_gas_at_the_igm_metallicity():
         assert rel(s["M_Z_CGM"] / s["M_CGM"], theta["Z_IGM"]) < 1e-12
         assert rel(s["M_Z_ISM"] / s["M_ISM"], theta["Z_IGM"]) < 1e-12
         assert s["E_kin"] == 0.0 and s["E_CR"] == 0.0 and s["M_halo"] == M
+    # f_CGM_init places that fraction of the halo's baryon share in the CGM
+    s = P.initial_state(1e11 * M_SUN, 4.0, theta_of(f_CGM_init=1.0))
+    assert rel(float(s["M_CGM"]), 0.16 * 1e11 * M_SUN) < 1e-12
+    half = P.initial_state(1e11 * M_SUN, 4.0, theta_of(f_CGM_init=0.5))
+    assert rel(float(s["M_CGM"]), 2 * float(half["M_CGM"])) < 1e-12
 
 
 @pytest.mark.parametrize("model,use_ts", CASES)

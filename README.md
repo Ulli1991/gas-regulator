@@ -61,6 +61,33 @@ and `enable_cosmic_rays=True` select `turb` and `turbcr`.
 - **Start redshift.** For 1e11 and 1e12 M☉ halos the final stellar mass changes by
   3% and under 1% between starts at z = 6 and z = 10 (with the full cooling tables).
 
+## Fountain
+
+Neither paper has a galactic fountain: all wind mass joins a well-mixed CGM. Here a
+share of the wind can instead be held in a fountain reservoir (`M_fount`, with its
+metals in `M_Z_fount`) and return to the ISM after `tau_fountain` halo dynamical
+times `r_vir / V_vir` (default 0.3, about 0.4 Gyr at z = 0). It is available in
+every model and off by default, so the models above are unchanged.
+
+- `f_fountain`: a constant share.
+- `f_fountain_wind`: weight (0 to 1) of a share taken from a wind model,
+  `1 / (1 + (x / 4.68)^2.46)` with `x = v_B / V_vir`, the wind's Bernoulli velocity
+  `sqrt(eta_E e_SN / eta_M)` over the virial velocity. It is a logistic fit to a
+  grid of 1280 two-phase winds from
+  [CC85_turbulence](https://github.com/Ulli1991/CC85_turbulence) (SFR 0.01 to 100
+  M☉/yr, `eta_M` 0.1 to 3, `eta_E` 0.03 to 1, `eta_turb` 0 to 0.5, `v_circ` 30 to
+  200 km/s): the share of winds that do not reach 0.1 r_vir. Of the 1131 winds
+  with a usable solution it classifies 82% correctly; the winds that fail stop at a
+  median of 3 kpc. The grid and the script that made it are in `tools/wind_grid/`.
+- `fountain_energy_share`: the share of that gas's wind energy lost with it
+  (default 1: the energy reaching the CGM falls in proportion to the mass).
+
+With the baseline loadings the wind-model share is 0.25 at 1e10 M☉, 0.77 at 1e11 M☉
+and 0.97 at 1e12 M☉: dwarfs vent, Milky Way-mass halos recycle. Limits of the fit:
+the winds were launched from 300 pc at solar metallicity into an isothermal
+potential with no CGM to run into, and the cold-cloud closure was left at its
+defaults.
+
 ## Install
 
 ```bash

@@ -78,14 +78,24 @@ def random_state(rng, hot=None):
              E_th=split[0] * E_total, E_kin=split[1] * E_total, E_CR=split[2] * E_total,
              M_Z_CGM=M_CGM * 0.0134 * 10 ** rng.uniform(-2, 0.3),
              M_Z_ISM=M_ISM * 0.0134 * 10 ** rng.uniform(-2, 0.5))
+    s["M_fount"] = s["M_Z_fount"] = 0.0      # see with_fountain
     return z, s
+
+
+def with_fountain(s, rng, model="hybrid"):
+    """The state with gas (and, outside 'baseline', metals) held in the fountain."""
+    s = dict(s)
+    s["M_fount"] = s["M_ISM"] * 10 ** rng.uniform(-2, 0)
+    s["M_Z_fount"] = (0.0 if model == "baseline"
+                      else s["M_fount"] * 0.0134 * 10 ** rng.uniform(-2, 0.5))
+    return s
 
 
 def restrict(s, model):
     """Zero the energy reservoirs a model does not evolve, keeping E_total."""
     s = dict(s)
     if model == "baseline":
-        s["M_Z_ISM"] = 0.0
+        s["M_Z_ISM"] = s["M_Z_fount"] = 0.0
     if model in ("baseline", "hybrid"):
         s["E_th"] += s["E_kin"] + s["E_CR"]
         s["E_kin"] = s["E_CR"] = 0.0

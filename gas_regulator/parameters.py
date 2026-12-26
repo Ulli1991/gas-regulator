@@ -49,6 +49,17 @@ default_params = {
     # so the default 0 starts from small seeds; 1 starts with the full baryon share.
     "f_CGM_init": 0.0,
 
+    # Fountain: the share of the wind mass that returns to the ISM without joining
+    # the CGM is f_fountain + f_fountain_wind (1 - f_fountain) / (1 + (x / x_half)^slope),
+    # x = v_B / V_vir; the second term is a fit to CC85_turbulence winds (half of
+    # them reach 0.1 r_vir at x = 4.7). Off by default.
+    "f_fountain": 0.0,
+    "f_fountain_wind": 0.0,       # weight of the wind-model term, 0 to 1
+    "fountain_x_half": 4.68,
+    "fountain_slope": 2.46,
+    "tau_fountain": 0.3,          # return time / (r_vir / V_vir)
+    "fountain_energy_share": 1.0,  # share of that gas's wind energy lost with it
+
     # Preventive feedback and the IGM
     "alpha_prevent": 2.0,
     "Z_IGM": 0.01 * Z_SUN,

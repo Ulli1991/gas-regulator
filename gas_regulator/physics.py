@@ -16,8 +16,13 @@ every exchange term by name, so the conservation budgets can be checked term by
 term; ``derivatives`` assembles them into the time derivatives of the state.
 
 State (CGS): M_halo, M_CGM, M_ISM, M_star [g]; E_th, E_kin, E_CR [erg];
-M_Z_CGM, M_Z_ISM [g]. E_kin is evolved by the 'turb' and 'turbcr' models,
-E_CR by 'turbcr' only and M_Z_ISM by all but 'baseline'; they are zero otherwise.
+M_Z_CGM, M_Z_ISM [g]; M_fount, M_Z_fount [g]. E_kin is evolved by the 'turb',
+'turbcr' and 'fire2' models, E_CR by 'turbcr' only and M_Z_ISM by all but
+'baseline'; they are zero otherwise.
+
+Fountain (every model; off by default): a share of the wind mass does not reach the
+CGM. It is held in M_fount, with its metals in M_Z_fount, and returns to the ISM
+after ``tau_fountain`` halo dynamical times. See ``fountain_terms``.
 """
 import jax.numpy as jnp
 
@@ -26,6 +31,7 @@ from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
 MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2")
+FOUNTAIN_KEYS = ("M_fount", "M_Z_fount")
 STATE_KEYS = {
     "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
     "hybrid": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
@@ -34,6 +40,7 @@ STATE_KEYS = {
                "M_Z_CGM", "M_Z_ISM"),
     "fire2": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
 }
+STATE_KEYS = {m: keys + FOUNTAIN_KEYS for m, keys in STATE_KEYS.items()}
 ENERGY_KEYS = ("E_th", "E_kin", "E_CR")
 
 
@@ -123,6 +130,30 @@ def loadings(M_halo_z0, z, theta):
     return eta_M, eta_E
 
 
+# ---------------------------------------------------------------- fountain
+def fountain_terms(s, dM_wind, dMZ_wind, v_B, M_halo, rvir, theta):
+    """The part of the wind that falls back to the ISM without joining the CGM.
+
+    The share is ``f_fountain`` plus, weighted by ``f_fountain_wind``, the fraction
+    of winds that do not reach 0.1 r_vir in a grid of two-phase CC85_turbulence
+    winds: 1 / (1 + (x / x_half)^slope) with x = v_B / V_vir, the wind's Bernoulli
+    velocity over the halo's virial velocity. The gas returns after ``tau_fountain``
+    halo dynamical times r_vir / V_vir. ``fountain_energy_share`` of the energy of
+    that gas is lost with it; the rest still heats the CGM.
+    """
+    v_vir = jnp.sqrt(G * M_halo / rvir)
+    x = jnp.maximum(v_B / v_vir, 1e-10)
+    fall_back = 1.0 / (1.0 + (x / theta["fountain_x_half"]) ** theta["fountain_slope"])
+    share = theta["f_fountain"] + (theta["f_fountain_wind"] * (1.0 - theta["f_fountain"])
+                                   * fall_back)
+    t_ret = theta["tau_fountain"] * rvir / v_vir
+    return dict(
+        f_fountain=share, t_fountain=t_ret,
+        wind_energy_factor=1.0 - theta["fountain_energy_share"] * share,
+        dM_fount_in=share * dM_wind, dM_fount_ret=s.get("M_fount", 0.0) / t_ret,
+        dMZ_fount_in=share * dMZ_wind, dMZ_fount_ret=s.get("M_Z_fount", 0.0) / t_ret)
+
+
 # ---------------------------------------------------------------- fluxes
 def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
            cooling="wiersma", cooling_table=None):
@@ -193,6 +224,9 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         f_kin = E_kin / jnp.maximum(E_total, 1e-30)
     else:
         f_acc, f_wind, f_th, f_kin = 1.0, 1.0, 1.0, 0.0
+    v_B = jnp.sqrt(eta_E * theta["E_SN_per_mass"] / jnp.maximum(eta_M, 1e-30))
+    fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN
     if cosmic_rays:
         dE_wind_CR = theta["eta_CR"] * dE_SN
         dE_CR_diff = jnp.maximum(E_CR, 0.0) * theta["kappa_CR"] / rvir ** 2
@@ -210,7 +244,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         dM_wind=dM_wind, dM_out=dM_out,
         # energy
         dE_in_th=f_acc * dE_in, dE_in_kin=(1.0 - f_acc) * dE_in,
-        dE_wind_th=f_wind * eta_E * dE_SN, dE_wind_kin=(1.0 - f_wind) * eta_E * dE_SN,
+        dE_wind_th=f_wind * dE_wind, dE_wind_kin=(1.0 - f_wind) * dE_wind,
         dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, dE_CR_diff=dE_CR_diff,
         dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out, dE_out_CR=f_CR * dE_out,
         # metals
@@ -220,6 +254,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
                        if ism_metals else 0.0),
         dMZ_wind=Z_ISM * dM_wind, dMZ_out=Z_CGM * dM_out,
         dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
+        **fount,
     )
 
 
@@ -229,17 +264,22 @@ def derivatives(f, theta, model="hybrid"):
     ism_metals = model != "baseline"
     return dict(
         M_halo=f["dM_halo"],
-        M_CGM=f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_out"],
-        M_ISM=f["dM_cool"] - (1.0 - theta["f_rec"]) * f["dM_SFR"] - f["dM_wind"],
+        M_CGM=(f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_fount_in"]
+               - f["dM_out"]),
+        M_ISM=(f["dM_cool"] - (1.0 - theta["f_rec"]) * f["dM_SFR"] - f["dM_wind"]
+               + f["dM_fount_ret"]),
         M_star=(1.0 - theta["f_rec"]) * f["dM_SFR"],
         E_th=(f["dE_in_th"] + f["dE_wind_th"] + f["dE_diss"] - f["dE_cool"]
               - f["dE_out_th"]),
         E_kin=f["dE_in_kin"] + f["dE_wind_kin"] - f["dE_diss"] - f["dE_out_kin"],
         E_CR=f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_out_CR"],
         M_Z_CGM=(f["dMZ_in"] - f["dMZ_cool"] + f["dMZ_yield_CGM"] + f["dMZ_wind"]
-                 - f["dMZ_out"]),
-        M_Z_ISM=((f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"])
+                 - f["dMZ_fount_in"] - f["dMZ_out"]),
+        M_Z_ISM=((f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"]
+                  + f["dMZ_fount_ret"])
                  if ism_metals else 0.0 * f["dMZ_cool"]),
+        M_fount=f["dM_fount_in"] - f["dM_fount_ret"],
+        M_Z_fount=f["dMZ_fount_in"] - f["dMZ_fount_ret"],
     )
 
 
@@ -249,7 +289,7 @@ def floor_state(s):
     for k in ("M_CGM", "M_ISM", "M_star"):
         out[k] = jnp.maximum(s[k], 1e-30 * M_SUN)
     out["E_th"] = jnp.maximum(s["E_th"], 1e-30)
-    for k in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM"):
+    for k in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount"):
         out[k] = jnp.maximum(s[k], 0.0)
     return out
 
@@ -265,4 +305,5 @@ def initial_state(M_halo_init, z_start, theta):
     Tvir = T_vir(M_halo_init, r_vir(M_halo_init, z_start, theta))
     return dict(M_halo=M_halo_init, M_CGM=M_CGM, M_ISM=M_ISM, M_star=M_star,
                 E_th=(K_B * Tvir / MU) * M_CGM, E_kin=0.0 * M_CGM, E_CR=0.0 * M_CGM,
-                M_Z_CGM=theta["Z_IGM"] * M_CGM, M_Z_ISM=theta["Z_IGM"] * M_ISM)
+                M_Z_CGM=theta["Z_IGM"] * M_CGM, M_Z_ISM=theta["Z_IGM"] * M_ISM,
+                M_fount=0.0 * M_CGM, M_Z_fount=0.0 * M_CGM)

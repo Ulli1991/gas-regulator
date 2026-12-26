@@ -1,7 +1,7 @@
 """Every entry of default_params must reach the model."""
 import numpy as np
 import pytest
-from conftest import FIDUCIAL, M_SUN, random_state, restrict
+from conftest import FIDUCIAL, M_SUN, random_state, restrict, with_fountain
 
 from gas_regulator import default_params, fire2, physics, run_single_halo, solve
 from gas_regulator.parameters import STATIC_KEYS, THETA_KEYS, split_params
@@ -37,11 +37,12 @@ def test_every_numeric_parameter_changes_the_right_hand_side(key):
     parameter that is defined but never read."""
     variant = VARIANT[ACTIVE_IN.get(key, "hybrid")]
     rng = np.random.default_rng(3)
-    base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5}
+    base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5,
+            "f_fountain": 0.2, "f_fountain_wind": 0.5}
     moved = False
     for hot in (True, False, True, False):
         z, s = random_state(rng, hot=hot)
-        s = restrict(s, variant["model"])
+        s = with_fountain(restrict(s, variant["model"]), rng, variant["model"])
         flux_fn = fire2.fluxes if variant["model"] == "fire2" else physics.fluxes
         s["M_star"] = min(s["M_star"], 1e7 * M_SUN) if key == "t_dep_Mstar_floor" \
             else s["M_star"]

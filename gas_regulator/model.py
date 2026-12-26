@@ -18,6 +18,7 @@ from .cosmology import age_of_z, hubble, z_of_t
 from .parameters import split_params
 from .physics import (
     ENERGY_KEYS,
+    FOUNTAIN_KEYS,
     STATE_KEYS,
     T_vir,
     derivatives,
@@ -57,7 +58,7 @@ def _units(model, e_unit):
 def _unpack(y, model, e_unit):
     units = _units(model, e_unit)
     s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in (*ENERGY_KEYS, "M_Z_ISM"):
+    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS):
         s.setdefault(k, jnp.zeros_like(s["M_halo"]))
     return s
 
@@ -143,7 +144,7 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     Returns
     -------
     dict of JAX arrays, time along the last axis: M_halo, M_CGM, M_ISM, M_star,
-    M_Z_CGM, M_Z_ISM [Msun], E_th, E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM,
+    M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount [Msun], E_th, E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM,
     Z_ISM [Z_sun], redshift, time [Gyr], and ``success`` (False where the
     integration stopped early; those states are not valid) and ``num_steps``.
     """
@@ -165,7 +166,7 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)
     M_ISM = jnp.maximum(s["M_ISM"], 1e-30 * M_SUN)
     out = {k: s[k] / M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star",
-                                     "M_Z_CGM", "M_Z_ISM")}
+                                     "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount")}
     out.update(
         E_th=s["E_th"], E_kin=s["E_kin"], E_CR=s["E_CR"],
         E_CGM=s["E_th"] + s["E_kin"] + s["E_CR"],

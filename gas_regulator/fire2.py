@@ -37,7 +37,7 @@ import numpy as np
 from .constants import GYR, H0_KMS_MPC, K_B, M_P, M_SUN, OMEGA_M, Z_SUN, G
 from .cooling import get_table, simple_cooling
 from .cosmology import age_of_z
-from .physics import halo_accretion, nfw_vmax, r_vir, specific_velocity
+from .physics import fountain_terms, halo_accretion, nfw_vmax, r_vir, specific_velocity
 
 MU_P23 = 0.59 * M_P
 KM = 1e5
@@ -180,7 +180,8 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
     # star formation and winds
     dM_SFR = M_ISM / t_dep
     dM_wind = eta_M * dM_SFR
-    dE_wind = dM_wind * v_B ** 2
+    fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2
 
     # venting of an over-pressurised CGM on the halo dynamical time
     E_total = E_th + E_kin
@@ -207,6 +208,7 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
         dMZ_in=Z_in * dM_in, dMZ_cool=Z_CGM * dM_cool, dMZ_yield_CGM=zero,
         dMZ_yield_ISM=theta["y_SN"] * dM_SFR, dMZ_wind=Z_ISM * dM_wind,
         dMZ_out=Z_CGM * dM_out, dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
+        **fount,
     )
 
 

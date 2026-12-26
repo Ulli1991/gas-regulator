@@ -22,19 +22,22 @@ Select with `params={"model": "baseline" | "hybrid"}`; `enable_turbulence=True` 
 ### How the baseline compares with the paper
 
 - Carr+23 Fig. 2 (1e12 Msun halo from z = 6, `eta_M = eta_E = 0.1`, `eta_Z = 0.2`):
-  the baseline gives M_star = 2.6e10, M_ISM = 1.6e10, M_CGM = 1.2e10 Msun and
-  Z_CGM = 0.08 Z_sun; the paper shows all three masses near 1e10 Msun and
-  Z_CGM near 0.07 Z_sun.
-- The energy loading recovered from the Behroozi+19 relation (`fig6`) is about four
-  times the paper's fit, Eq. 22, when starting at z = 6. It is not a robust number
-  here: it falls by a factor 2-3 when starting at z = 3, scales roughly linearly
-  with the cooling normalisation, and moves by a factor ~2 for a 0.3 dex shift of
-  the target stellar mass.
+  with the full redshift-dependent cooling tables the baseline gives
+  M_star = 2.1e10, M_ISM = 1.6e10, M_CGM = 1.5e10 Msun and Z_CGM = 0.071 Z_sun
+  (0.083 with the bundled z = 0 table alone); the paper shows all three masses
+  near 1e10 Msun and Z_CGM near 0.07 Z_sun.
+- The energy loading recovered from the Behroozi+19 relation (`fig6`) depends on
+  the start redshift, which the paper does not state for this fit. With the full
+  tables, at 1e10 / 1e11 / 1e12 Msun: 0.95 / 0.38 / 0.073 from z = 3 and
+  3.6 / 0.95 / 0.15 from z = 6, against 1.0 / 0.23 / 0.051 from the paper's Eq. 22.
+  A start at z = 3 with seed reservoirs ignores the gas the halo accreted earlier.
 - Choices the paper does not state and this code makes: flat LCDM with H0 = 70,
   Omega_m = 0.3; virial overdensity 200 x critical; `f_b = 0.16`; cooling per
   n_H^2 with Lambda evaluated at 0.3 r_vir; small seed reservoirs at the start.
-- Only the z = 0 Wiersma+09 cooling table is bundled, so cooling has no redshift
-  dependence unless you supply the full set (see `gas_regulator/data/README.md`).
+- Only the z = 0 Wiersma+09 cooling table is bundled. For redshift-dependent
+  cooling put the full set of `z_*.hdf5` files in `data/cooling_tables/CoolingTables/`
+  (picked up automatically when running from the repository) or point
+  `GAS_REGULATOR_COOLING_TABLES` at them.
 
 ## Install
 

@@ -11,7 +11,7 @@ them.
 """
 import jax.numpy as jnp
 
-from .constants import M_SUN, Z_SUN
+from .constants import KPC, M_SUN, Z_SUN
 
 default_params = {
     # CGM structure: rho(r) = rho_0 (r / r_0)^-alpha between r_0 and r_vir
@@ -86,8 +86,18 @@ default_params = {
 
     # Cosmic rays; switching them on selects the hybrid-based "turbcr" model
     "enable_cosmic_rays": False,
-    "eta_CR": 0.1,                # share of the SN energy reaching the CGM as CRs
-    "kappa_CR": 3e29,             # cm^2 / s; halo value required by gamma rays
+    "eta_CR": 0.1,                # share of the SN energy injected as CRs
+    # diffusivity kappa_CR (r / kappa_CR_radius)^kappa_CR_slope [cm^2 / s]; the
+    # default is the constant halo value required by gamma rays
+    "kappa_CR": 3e29,
+    "kappa_CR_radius": 10.0 * KPC,
+    "kappa_CR_slope": 0.0,
+    # losses inside the galaxy: a share Sigma_gas / (Sigma_gas + Sigma_crit_CR) of the
+    # injected CRs never reaches the CGM. Sigma_crit = 2 m_p kappa_ISM / (Lambda H)
+    # for kappa_ISM = 3e28 cm^2/s and a CR scale height H = 1 kpc: 0.045 g/cm^2,
+    # 215 Msun/pc^2. Sigma_gas is taken inside r_disc_fraction * r_vir.
+    "Sigma_crit_CR": 0.045,
+    "r_disc_fraction": 0.03,
     "beta_plasma": 100.0,         # thermal over magnetic pressure; sets v_A
     "f_CR_stream": 1.0,           # streaming speed / v_A
 

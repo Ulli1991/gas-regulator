@@ -17,7 +17,7 @@ PINNED = {
     "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
     "turb": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
     # turbcr: recomputed when the cosmic-ray terms were rewritten
-    "turbcr": dict(M_star=9.9910e8, M_CGM=3.4022e7, T_CGM=4.6477e6, Z_CGM=1.8766),
+    "turbcr": dict(M_star=9.7765e8, M_CGM=3.7368e7, T_CGM=3.5367e6, Z_CGM=1.4872),
 }
 
 
@@ -80,7 +80,7 @@ def test_baryons_metals_and_energy_are_conserved_over_a_run(model):
                        - (1 - theta["f_rec"]) * Z_ISM * f["dM_SFR"] - Z_CGM * f["dM_out"])
     assert abs(metals[-1] - metals[0] - net) < 2e-5 * made
 
-    eta_CR = theta["eta_CR"] if model == "turbcr" else 0.0
+    eta_CR = theta["eta_CR"] * (1 - f["f_cal"]) if model == "turbcr" else 0.0
     e_sn = 1e51 / (100 * M_SUN)
     injected = integral((f["eta_E"] + eta_CR) * e_sn * f["dM_SFR"])
     dE_out = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]

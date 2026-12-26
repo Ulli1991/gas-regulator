@@ -79,7 +79,8 @@ def test_baryons_metals_and_energy_balance(model, use_ts, cooling):
                       - (1 - theta["f_rec"]) * Z_ISM * sfr - Z_CGM * f["dM_out"])
         assert rel(d["M_Z_CGM"] + d["M_Z_ISM"], metals) < 1e-10
 
-        eta_CR = theta["eta_CR"] if model == "turbcr" else 0.0
+        # the CR share that escapes the galaxy; see test_cosmic_rays.py
+        eta_CR = theta["eta_CR"] * (1 - f["f_cal"]) if model == "turbcr" else 0.0
         dE_out = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
         # CR losses that leave the CGM; each is checked in test_cosmic_rays.py
         cr_lost = (f["dE_CR_diff"] + f["dE_CR_stream"] + f["dE_CR_coll"] - f["dE_CR_coll_heat"])
@@ -175,8 +176,9 @@ def test_carr_model_has_no_kinetic_or_cosmic_ray_terms():
 
 @pytest.mark.parametrize("model", MODELS)
 def test_overpressure_outflow_and_preventive_feedback(model):
-    """Edot_out = max(E_th + E_kin + E_CR / 2 - e_vir M_CGM, 0) c_s / r_vir with
-    c_s^2 = 5 k T / (3 mu), leaving at the mean specific energy;
+    """With E_eff = E_th + E_kin + E_CR / 2 the gas leaves at Mdot_out / M_CGM =
+    max(1 - e_vir M_CGM / E_eff, 0) c_s / r_vir, c_s^2 = 5 k T / (3 mu), and carries
+    the mean specific energy E_total / M_CGM;
     f_prevent = min(alpha e_vir f_b Mdot_halo / Edot_out, 1) uses the unsuppressed
     inflow."""
     theta = theta_of(alpha_prevent=1.5)
@@ -187,8 +189,10 @@ def test_overpressure_outflow_and_preventive_feedback(model):
             r_vir, e_vir = virial(s["M_halo"], z)
             E_total = s["E_th"] + s["E_kin"] + s["E_CR"]
             c_s = np.sqrt(5 / 3 * s["E_th"] / s["M_CGM"])
-            excess = E_total - 0.5 * s["E_CR"] - e_vir * s["M_CGM"]
-            dE_out = max(excess, 0.0) * c_s / r_vir
+            E_eff = E_total - 0.5 * s["E_CR"]
+            mdot_out = max(1 - e_vir * s["M_CGM"] / E_eff, 0.0) * c_s / r_vir * s["M_CGM"]
+            assert abs(f["dM_out"] - mdot_out) <= 1e-12 * mdot_out
+            dE_out = mdot_out * E_total / s["M_CGM"]
             got = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
             assert abs(got - dE_out) <= 1e-12 * max(dE_out, got)
             if model != "turbcr":       # with CRs counted half, a draw can change side

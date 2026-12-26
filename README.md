@@ -91,11 +91,15 @@ defaults.
 ## Cosmic rays
 
 `enable_cosmic_rays=True` adds a cosmic-ray (CR) energy reservoir in the CGM to the
-`turb` model. A share `eta_CR` (default 0.1) of the supernova energy arrives as CRs,
-separate from `eta_E`. The CRs are taken to follow the steady profile of diffusion
-from a central source, `e_cr ∝ 1/r`, and lose energy by
+`turb` model. A share `eta_CR` (default 0.1) of the supernova energy goes into CRs,
+separate from `eta_E`. A fraction `Σ_gas / (Σ_gas + Sigma_crit_CR)` of it is lost to
+collisions inside the galaxy and never reaches the CGM; `Σ_gas` is the mean gas
+surface density inside `r_disc_fraction · r_vir`, and the flux `L_gamma` is the
+γ-ray luminosity of those losses. In the CGM the CRs are taken to follow the steady
+profile of diffusion from a central source and lose energy by
 
-- diffusive escape on `r_vir² / (2 κ)`, with `kappa_CR = 3e29` cm²/s;
+- diffusive escape; the diffusivity is `kappa_CR (r / kappa_CR_radius)^kappa_CR_slope`,
+  by default a constant 3e29 cm²/s, for which the escape time is `r_vir² / (2 κ)`;
 - streaming out of the halo at the Alfvén speed, set by `beta_plasma` (default 100,
   about 17 km/s at 1e6 K) and `f_CR_stream`;
 - streaming heating of the gas, which goes into the thermal energy;
@@ -106,14 +110,24 @@ from a central source, `e_cr ∝ 1/r`, and lose energy by
 CR pressure lengthens the infall time of the cooling flow, and a CR erg counts half
 of a thermal one towards unbinding the CGM (virial theorem for relativistic gas).
 
-From z = 6 with the default loadings and the full cooling tables, CRs change the
-stellar mass of a 1e10 M☉ halo by under 1% (`P_cr / P_th = 0.01`), raise it by 19% at
-1e11 M☉, and lower it by 19% at 1e12 M☉, where the CGM becomes CR-dominated and cool.
-The 1e12 M☉ result moves between −8% and −22% for `kappa_CR` from 3e30 to 3e28.
+From z = 6 with the default loadings and the full cooling tables, the change in
+stellar mass at z = 0 relative to the same model without CRs is
 
-Not included: losses inside the ISM before the CRs escape (so `eta_CR` is the share
-that reaches the CGM), adiabatic work on the growing halo, CRs from AGN or structure
-formation, and any change of the diffusivity with radius. There is no published
+| | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
+|---|---|---|---|
+| default | −1.8% | +0.8% | −7.3% |
+| `kappa_CR_slope = 1` | −1.9% | +0.3% | −2.1% |
+| no losses in the galaxy | −2.8% | −6.7% | −22.5% |
+
+Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 12 by default, 2.8 with
+slope 1, 22 without losses in the galaxy). The losses in the galaxy matter most:
+the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way's), so
+more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
+`L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
+Treat the CR results at this mass as bounded by the last two rows.
+
+Not included: adiabatic work on the growing halo, and CRs from AGN or structure
+formation. There is no published
 one-zone result to validate the whole module against; each term is tested against
 its definition. `docs/missing_physics.md` lists the references.
 

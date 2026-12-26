@@ -141,19 +141,38 @@ LAMBDA_CR = 5.8e-16
 COULOMB_SHARE = 0.28
 HADRONIC_HEAT_SHARE = 1.0 / 6.0
 ELECTRONS_PER_NUCLEON = 0.875      # fully ionised, X = 0.75
+# share of the collisional loss that emerges as gamma rays: the hadronic part of the
+# total, of which a third goes to neutral pions
+GAMMA_SHARE = (1.0 / 3.0) / (1.0 + COULOMB_SHARE * ELECTRONS_PER_NUCLEON)
+
+
+def calorimetric_fraction(M_ISM, rvir, theta):
+    """Share of the injected CR energy lost to collisions inside the galaxy before
+    the CRs escape: Sigma_gas / (Sigma_gas + Sigma_crit), the ratio of the escape
+    time to the sum of escape and collisional loss times, both of which scale with
+    the gas column. Sigma_gas is the mean surface density inside the gas half-mass
+    radius r_disc_fraction r_vir. Returns (f_cal, Sigma_gas [g/cm^2])."""
+    sigma = 0.5 * M_ISM / (jnp.pi * (theta["r_disc_fraction"] * rvir) ** 2)
+    return sigma / (sigma + theta["Sigma_crit_CR"]), sigma
 
 
 def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
     """Loss and heating rates [erg/s] of a cosmic-ray energy E_CR in the CGM.
 
-    The CRs are taken to follow the steady profile of constant-diffusivity transport
-    from a central source, e_cr ~ 1 / r, which holds E_CR = Edot r_vir^2 / (2 kappa).
+    The diffusivity is kappa(r) = kappa_CR (r / kappa_CR_radius)^d with
+    d = kappa_CR_slope (0 <= d < 2; d = 0 is a constant). The CRs are taken to follow
+    the steady profile of diffusion from a central source of power L,
+    e_cr = L / (4 pi (1 + d) kappa(r) r) ~ r^-p with p = 1 + d, which holds
+    E_CR = L r_vir^2 / ((1 + d) (2 - d) kappa(r_vir)) inside r_vir.
 
-    diff    diffusive escape, E_CR / t_diff with t_diff = r_vir^2 / (2 kappa).
+    diff    diffusive escape, E_CR / t_diff with
+            t_diff = r_vir^2 / ((1 + d) (2 - d) kappa(r_vir)).
     stream  escape by streaming through r_vir at v_st = f_CR_stream v_A, carrying the
-            enthalpy (4/3) e_cr: (8/3) v_st E_CR / r_vir for that profile.
-    heat    streaming heating of the gas, the volume integral of v_st |grad P_cr|:
-            (2/3) (1 - r0_fraction) v_st E_CR / r_vir. Lost by the CRs, gained by E_th.
+            enthalpy (4/3) e_cr: (4/3) (3 - p) v_st E_CR / r_vir for that profile.
+    heat    streaming heating of the gas, the volume integral of v_st |grad P_cr|
+            between r_0 and r_vir: (p (3 - p) / 3) g v_st E_CR / r_vir with
+            g = (1 - x_0^(2 - p)) / (2 - p), x_0 = r0_fraction. Lost by the CRs,
+            gained by E_th.
     coll    hadronic and Coulomb losses at the mean CGM density; ``coll_heat`` of
             it heats the gas.
 
@@ -167,10 +186,17 @@ def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
     n_n = M_CGM / ((4.0 * jnp.pi / 3.0) * rvir ** 3 * (1.0 - x0 ** 3)) / M_P
     hadronic = LAMBDA_CR * n_n * E
     coulomb = COULOMB_SHARE * LAMBDA_CR * ELECTRONS_PER_NUCLEON * n_n * E
+    d = theta["kappa_CR_slope"]
+    p = 1.0 + d
+    kappa_vir = theta["kappa_CR"] * (rvir / theta["kappa_CR_radius"]) ** d
+    # g = (1 - x0^(2 - p)) / (2 - p), with its limit ln(1 / x0) at p = 2
+    q = 2.0 - p
+    q_safe = jnp.where(jnp.abs(q) < 1e-6, 1.0, q)
+    g = jnp.where(jnp.abs(q) < 1e-6, -jnp.log(x0), -jnp.expm1(q_safe * jnp.log(x0)) / q_safe)
     return dict(
-        dE_CR_diff=2.0 * theta["kappa_CR"] * E / rvir ** 2,
-        dE_CR_stream=(8.0 / 3.0) * v_st * E / rvir,
-        dE_CR_heat=(2.0 / 3.0) * (1.0 - x0) * v_st * E / rvir,
+        dE_CR_diff=(1.0 + d) * (2.0 - d) * kappa_vir * E / rvir ** 2,
+        dE_CR_stream=(4.0 / 3.0) * (3.0 - p) * v_st * E / rvir,
+        dE_CR_heat=(p * (3.0 - p) / 3.0) * g * v_st * E / rvir,
         dE_CR_coll=hadronic + coulomb,
         dE_CR_coll_heat=HADRONIC_HEAT_SHARE * hadronic + coulomb)
 
@@ -254,10 +280,14 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
     dM_cool = M_CGM / (t_cool + tff)
 
     # outflow of an over-pressurised CGM: the energy above virial leaves in a
-    # sound-crossing time, carrying mass at the mean specific energy. CRs count half:
-    # the virial theorem weighs relativistic energy by 1, non-relativistic by 2.
-    E_excess = jnp.maximum(E_total - 0.5 * E_CR - e_vir * M_CGM, 0.0)
-    dE_out = E_excess * sound_speed(T_CGM) / rvir
+    # sound-crossing time, carrying mass at the mean specific energy. CRs count half
+    # in that comparison (the virial theorem weighs relativistic energy by 1 and
+    # non-relativistic by 2): with E_eff = E_th + E_kin + E_CR / 2 the gas leaves at
+    # Mdot_out / M_CGM = (c_s / r_vir) max(1 - e_vir M_CGM / E_eff, 0), and every
+    # reservoir is carried out with it, Edot_out = E_total Mdot_out / M_CGM.
+    E_eff = E_total - 0.5 * E_CR
+    E_excess = jnp.maximum(E_eff - e_vir * M_CGM, 0.0)
+    dE_out = E_excess * sound_speed(T_CGM) / rvir * (E_total / E_eff)
     dM_out = dE_out * M_CGM / E_total
 
     # preventive feedback: accretion is suppressed where the outflow carries more
@@ -280,17 +310,21 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
     dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN
     if cosmic_rays:
-        dE_wind_CR = theta["eta_CR"] * dE_SN
+        f_cal, sigma_gas = calorimetric_fraction(M_ISM, rvir, theta)
+        dE_wind_CR = theta["eta_CR"] * (1.0 - f_cal) * dE_SN
+        # gamma rays: a third of the hadronic part of the losses inside the galaxy
+        L_gamma = GAMMA_SHARE * f_cal * theta["eta_CR"] * dE_SN
         cr = cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta)
         f_CR = E_CR / jnp.maximum(E_total, 1e-30)
     else:
         dE_wind_CR, cr, f_CR = 0.0, NO_COSMIC_RAYS, 0.0
+        f_cal, sigma_gas, L_gamma = 0.0, 0.0, 0.0
 
     return dict(
         # diagnostics
         r_vir=rvir, T_vir=Tvir, T_CGM=T_CGM, Z_CGM=Z_CGM, Z_ISM=Z_ISM,
         eta_M=eta_M, eta_E=eta_E, f_prevent=f_prevent, t_cool=t_cool, t_ff=tff,
-        v_turb=v_turb, v_CR=v_CR,
+        v_turb=v_turb, v_CR=v_CR, f_cal=f_cal, Sigma_gas=sigma_gas, L_gamma=L_gamma,
         # mass
         dM_halo=dM_halo, dM_in=dM_in, dM_cool=dM_cool, dM_SFR=dM_SFR,
         dM_wind=dM_wind, dM_out=dM_out,

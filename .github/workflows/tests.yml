@@ -63,8 +63,8 @@ jobs:
           pip install -e ".[test]"
       - name: Mutate the right-hand side
         run: |
-          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 146-311 --max-mutants 80 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py -m 'not slow'"
-          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 313-348 --max-mutants 45 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py -m 'not slow'"
+          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 149-345 --max-mutants 90 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py -m 'not slow'"
+          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 347-382 --max-mutants 45 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py -m 'not slow'"
           python tools/mutate_gate.py --file gas_regulator/fire2.py --lines 158-221 --max-mutants 45 --timeout 180 --cmd "pytest -q -x tests/test_fire2.py -m 'not slow'"
 
   # Packaging gate: a real (non-editable) install must ship the cooling table and

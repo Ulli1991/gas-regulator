@@ -32,11 +32,60 @@ def test_defaults():
     assert theta["beta_plasma"] == 100.0 and theta["f_CR_stream"] == 1.0
 
 
-def test_injection_is_a_share_of_the_supernova_energy():
-    theta = theta_of(eta_CR=0.07)
-    for z, s in draws(4):
+def test_injection_is_the_share_that_escapes_the_galaxy():
+    """eta_CR of the SN energy goes into CRs; a share Sigma / (Sigma + Sigma_crit)
+    is lost inside the galaxy, Sigma being half the ISM mass over the area inside
+    r_disc_fraction r_vir. A third of the hadronic part of that loss is gamma rays."""
+    theta = theta_of(eta_CR=0.07, Sigma_crit_CR=0.02, r_disc_fraction=0.04)
+    for z, s in draws(6):
         f, _ = evaluate(z, s, theta)
-        assert rel(f["dE_wind_CR"], 0.07 * E_SN * f["dM_SFR"]) < 1e-12
+        R, _ = virial(s["M_halo"], z)
+        sigma = 0.5 * s["M_ISM"] / (np.pi * (0.04 * R) ** 2)
+        f_cal = sigma / (sigma + 0.02)
+        assert rel(f["Sigma_gas"], sigma) < 1e-12 and rel(f["f_cal"], f_cal) < 1e-12
+        injected = 0.07 * E_SN * f["dM_SFR"]
+        assert rel(f["dE_wind_CR"], (1 - f_cal) * injected) < 1e-12
+        hadronic = 1 / (1 + 0.28 * 0.875)
+        assert rel(f["L_gamma"], hadronic / 3 * f_cal * injected) < 1e-12
+
+
+def test_critical_surface_density_default():
+    """Sigma_crit = 2 m_p kappa / (Lambda (1 + 0.28 x_e) H) for kappa = 3e28 cm^2/s in
+    the ISM and H = 1 kpc: 0.045 g/cm^2 (216 Msun/pc^2). Galaxies like the Milky Way
+    (~10 Msun/pc^2) lose a few per cent, starbursts (> 1e3) most."""
+    want = 2 * M_P * 3e28 / (5.8e-16 * (1 + 0.28 * 0.875) * KPC)
+    assert rel(theta_of()["Sigma_crit_CR"], want) < 0.01
+    per_pc2 = M_SUN / PC ** 2
+    f_cal = lambda sigma: sigma * per_pc2 / (sigma * per_pc2 + 0.045)  # noqa: E731
+    assert 0.03 < f_cal(10.0) < 0.06 and f_cal(3000.0) > 0.9
+
+
+def test_diffusivity_rising_with_radius():
+    """kappa(r) = kappa_0 (r / r_ref)^d. The steady profile is
+    e_cr = L / (4 pi (1 + d) kappa(r) r), which holds L R^2 / ((1 + d)(2 - d) kappa(R))
+    inside R; the streaming and heating coefficients follow from e_cr ~ r^-(1 + d)."""
+    L, R, r_ref, k0 = 1e41, 200 * KPC, 10 * KPC, 3e29
+    for d in (0.0, 0.5, 1.0, 1.3):
+        kappa = lambda r, d=d: k0 * (r / r_ref) ** d  # noqa: E731
+        e_cr = lambda r, d=d, kappa=kappa: L / (4 * np.pi * (1 + d) * kappa(r) * r)  # noqa: E731
+        # that profile carries the flux L outwards: -4 pi r^2 kappa de/dr = L
+        r, h = 50 * KPC, 1e-4 * KPC
+        flux = -4 * np.pi * r ** 2 * kappa(r) * (e_cr(r + h) - e_cr(r - h)) / (2 * h)
+        assert rel(flux, L) < 1e-6
+        held = quad(lambda r, e_cr=e_cr: 4 * np.pi * r ** 2 * e_cr(r), 0, R)[0]
+        theta = theta_of(kappa_CR=k0, kappa_CR_slope=d, kappa_CR_radius=r_ref,
+                         beta_plasma=40.0)
+        M, E_th = 1e10 * M_SUN, 1e58
+        cr = {k: float(v) for k, v in
+              physics.cosmic_ray_terms(held, E_th, M, R, theta).items()}
+        assert rel(cr["dE_CR_diff"], L) < 1e-8          # steady against diffusion
+        v_st = np.sqrt(2 * E_th / (40.0 * M))
+        assert rel(cr["dE_CR_stream"], 4 * np.pi * R ** 2 * v_st * (4 / 3) * e_cr(R)) < 1e-8
+        heat = quad(lambda r, e_cr=e_cr, d=d, v_st=v_st: 4 * np.pi * r ** 2 * v_st
+                    * (1 + d) * e_cr(r) / (3 * r), 0.1 * R, R)[0]
+        assert rel(cr["dE_CR_heat"], heat) < 1e-7
+    # 3e29 at 10 kpc and d = 1 reaches 3e30 at 100 kpc, the observed lower limit
+    assert rel(k0 * (100 * KPC / r_ref) ** 1.0, 3e30) < 1e-12
 
 
 def test_diffusive_escape_time_is_r_squared_over_two_kappa():
@@ -114,6 +163,27 @@ def test_every_erg_is_accounted_for():
         cool = f["dE_cool"] + f["dE_out_th"]
         assert abs(d["E_th"] - (heat - cool)) < 1e-10 * (heat + cool)
         assert f["dE_CR_heat"] > 0 and f["dE_CR_coll_heat"] > 0
+
+
+def test_cosmic_rays_never_reduce_the_venting():
+    """Adding CR energy to a CGM that already vents must increase the mass and the
+    thermal energy that leave. (An earlier form took the excess with CRs at half
+    weight but removed mass at the full mean specific energy, which made CRs hold
+    gas back in strongly over-pressured halos.)"""
+    for z, s in draws(8):
+        _, e_vir = virial(s["M_halo"], z)
+        E_bind = e_vir * s["M_CGM"]
+        for over in (1.2, 3.0, 10.0):
+            base = dict(s, E_th=0.7 * over * E_bind, E_kin=0.3 * over * E_bind)
+            f0, _ = evaluate(z, dict(base, E_CR=0.0), theta_of())
+            f1, _ = evaluate(z, dict(base, E_CR=0.5 * over * E_bind), theta_of())
+            assert f1["dM_out"] > f0["dM_out"] > 0
+            assert f1["dE_out_th"] > f0["dE_out_th"]
+            # every reservoir leaves with the gas
+            for key, res in (("dE_out_th", "E_th"), ("dE_out_kin", "E_kin"),
+                             ("dE_out_CR", "E_CR")):
+                E = 0.5 * over * E_bind if res == "E_CR" else base[res]
+                assert rel(f1[key], E * f1["dM_out"] / s["M_CGM"]) < 1e-10
 
 
 def test_cosmic_rays_count_half_towards_overpressure():

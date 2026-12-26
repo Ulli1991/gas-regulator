@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gas-regulator"
+version = "0.3.0"
+description = "Differentiable gas-regulator model of star formation regulated by a hot CGM (Carr+23), with turbulence and cosmic-ray extensions."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "jax",
+    "diffrax",
+    "h5py",
+]
+
+[project.optional-dependencies]
+figures = ["matplotlib"]
+test = ["pytest", "scipy", "matplotlib"]
+
+[tool.setuptools]
+packages = ["gas_regulator", "gas_regulator.data"]
+
+[tool.setuptools.package-data]
+"gas_regulator.data" = ["*.hdf5", "*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+# tests import the figure scripts from the repository root
+pythonpath = ["."]
+markers = ["slow: integrates halos with the Wiersma tables (seconds each, after compilation)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "PL", "C4"]
+ignore = [
+    # physics notation: M_halo, T_vir, dE_cool, ... as in the papers
+    "N802", "N803", "N806", "N812", "N814", "N816",
+    # model signatures carry many physical inputs; numeric thresholds are physics
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004",
+    # h5py and matplotlib are imported only where they are needed
+    "PLC0415",
+    # dict(key=value) reads better than {"key": value} for keyword sets
+    "C408",
+]

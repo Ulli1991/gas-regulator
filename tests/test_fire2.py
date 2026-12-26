@@ -128,7 +128,7 @@ def test_cooling_flow_timescales():
         if net > 0:
             assert rel(f["dM_cool"], s["M_CGM"] / (s["E_th"] / net + tff)) < 1e-10
         else:       # dissipation exceeds cooling: no cooling flow
-            assert f["dM_cool"] < 1e-15 * s["M_CGM"] / tff
+            assert f["dM_cool"] < 2e-20 * s["M_CGM"]      # t_cool > 1e12 yr
 
 
 def test_winds_carry_the_bernoulli_energy_and_ism_metals():

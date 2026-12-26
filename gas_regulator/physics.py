@@ -25,10 +25,19 @@ M_Z_CGM, M_Z_ISM [g]; M_fount, M_Z_fount [g]. E_kin is evolved by the 'turb',
 Fountain (every model; off by default): a share of the wind mass does not reach the
 CGM. It is held in M_fount, with its metals in M_Z_fount, and returns to the ISM
 after ``tau_fountain`` halo dynamical times. See ``fountain_terms``.
+
+Three further one-zone additions are in every model. The last two are off by default.
+
+J_ISM [g cm^2/s]  angular momentum of the ISM, which sets the size of the gas disc
+                  and its surface density (``disc_terms``).
+wind escape       a wind whose termination shock would lie outside r_vir leaves
+                  the halo with its mass, metals and energy (``wind_escape_terms``).
+M_BH [g]          a central black hole fed by a share of the cooling flow, heating
+                  the CGM and injecting cosmic rays (``agn_terms``).
 """
 import jax.numpy as jnp
 
-from .constants import GYR, K_B, M_P, M_SUN, MU, MU_H, YEAR, G
+from .constants import C_LIGHT, GYR, K_B, KPC, M_P, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
@@ -42,7 +51,9 @@ STATE_KEYS = {
                "M_Z_CGM", "M_Z_ISM"),
     "fire2": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
 }
-STATE_KEYS = {m: keys + FOUNTAIN_KEYS for m, keys in STATE_KEYS.items()}
+EXTRA_KEYS = ("M_BH", "J_ISM")
+STATE_KEYS = {m: keys + FOUNTAIN_KEYS + EXTRA_KEYS for m, keys in STATE_KEYS.items()}
+J_UNIT = M_SUN * KPC * 1e7        # Msun kpc (100 km/s): the unit J_ISM is evolved in
 ENERGY_KEYS = ("E_th", "E_kin", "E_CR")
 
 
@@ -146,14 +157,13 @@ ELECTRONS_PER_NUCLEON = 0.875      # fully ionised, X = 0.75
 GAMMA_SHARE = (1.0 / 3.0) / (1.0 + COULOMB_SHARE * ELECTRONS_PER_NUCLEON)
 
 
-def calorimetric_fraction(M_ISM, rvir, theta):
+def calorimetric_fraction(sigma_gas, theta):
     """Share of the injected CR energy lost to collisions inside the galaxy before
     the CRs escape: Sigma_gas / (Sigma_gas + Sigma_crit), the ratio of the escape
     time to the sum of escape and collisional loss times, both of which scale with
-    the gas column. Sigma_gas is the mean surface density inside the gas half-mass
-    radius r_disc_fraction r_vir. Returns (f_cal, Sigma_gas [g/cm^2])."""
-    sigma = 0.5 * M_ISM / (jnp.pi * (theta["r_disc_fraction"] * rvir) ** 2)
-    return sigma / (sigma + theta["Sigma_crit_CR"]), sigma
+    the gas column. Sigma_gas [g/cm^2] is the mean surface density inside the
+    half-mass radius of the gas disc (``disc_terms``)."""
+    return sigma_gas / (sigma_gas + theta["Sigma_crit_CR"])
 
 
 def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
@@ -227,6 +237,81 @@ def fountain_terms(s, dM_wind, dMZ_wind, v_B, M_halo, rvir, theta):
         wind_energy_factor=1.0 - theta["fountain_energy_share"] * share,
         dM_fount_in=share * dM_wind, dM_fount_ret=s.get("M_fount", 0.0) / t_ret,
         dMZ_fount_in=share * dMZ_wind, dMZ_fount_ret=s.get("M_Z_fount", 0.0) / t_ret)
+
+
+# ---------------------------------------------------------------- gas disc
+HALF_MASS_RADII = 1.678      # half-mass radius of an exponential disc / scale length
+
+
+def disc_terms(s, M_halo, rvir, dM_to_ISM, dM_from_ISM, theta):
+    """Size of the gas disc from the angular momentum of the ISM (Mo, Mao & White 1998).
+
+    Gas reaching the ISM from the cooling flow carries the halo's specific angular
+    momentum j_halo = sqrt(2) lambda_spin V_vir r_vir; gas leaving the ISM (stars
+    locked up, winds, black-hole accretion) and fountain gas coming back carry the
+    disc's current mean j = J_ISM / M_ISM. An exponential disc on a flat rotation
+    curve V_vir has scale length r_d = j / (2 V_vir), so a disc in step with its halo
+    has r_d = lambda_spin r_vir / sqrt(2). Sigma_gas is the mean surface density
+    inside the half-mass radius 1.678 r_d.
+
+    dM_to_ISM is the cooling-flow rate reaching the ISM, dM_from_ISM the net rate
+    at which ISM gas leaves at the disc's own j.
+    """
+    v_vir = jnp.sqrt(G * M_halo / rvir)
+    j_halo = jnp.sqrt(2.0) * theta["lambda_spin"] * v_vir * rvir
+    M_ISM = s["M_ISM"]
+    # a disc without angular momentum on record (J_ISM = 0) is given the halo's
+    J_ISM = s.get("J_ISM", 0.0)
+    j_ISM = jnp.where(J_ISM > 0.0, J_ISM / M_ISM, j_halo)
+    r_half = HALF_MASS_RADII * j_ISM / (2.0 * v_vir)
+    return dict(
+        j_halo=j_halo, j_ISM=j_ISM, r_disc=r_half,
+        Sigma_gas=0.5 * M_ISM / (jnp.pi * r_half ** 2),
+        dJ_ISM=j_halo * dM_to_ISM - j_ISM * dM_from_ISM)
+
+
+# ---------------------------------------------------------------- wind escape
+def wind_escape_terms(s, dM_wind, dMZ_wind, dE_wind, rvir, theta):
+    """The part of the wind that leaves the halo without heating the CGM.
+
+    A wind of momentum flux pdot = sqrt(2 Mdot_wind Edot_wind) is stopped where its
+    ram pressure equals the CGM pressure, r_ts^2 = pdot / (4 pi P_CGM), with
+    P_CGM V = (2/3) (E_th + E_kin) + E_CR / 3. For x = r_ts / r_vir > 1 there is no
+    shock inside the halo. The escaping share is
+    ``wind_escape`` x^n / (1 + x^n), n = ``wind_escape_slope``; it takes its mass,
+    metals and energy with it. dM_wind, dMZ_wind and dE_wind are the rates that
+    would otherwise reach the CGM. Preventive feedback by the escaped wind outside
+    r_vir is not modelled.
+    """
+    pdot = jnp.sqrt(2.0 * dM_wind * dE_wind + 1e-300)
+    PV = (2.0 / 3.0) * (s["E_th"] + s["E_kin"]) + s["E_CR"] / 3.0
+    x2 = pdot * rvir / (3.0 * PV)                  # (r_ts / r_vir)^2
+    xn = x2 ** (0.5 * theta["wind_escape_slope"])
+    share = theta["wind_escape"] * xn / (1.0 + xn)
+    return dict(f_wind_escape=share, r_ts=jnp.sqrt(x2) * rvir,
+                dM_wind_esc=share * dM_wind, dMZ_wind_esc=share * dMZ_wind,
+                dE_wind_esc=share * dE_wind)
+
+
+# ---------------------------------------------------------------- black hole
+def agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays):
+    """A central black hole fed by the cooling flow.
+
+    A share ``f_BH`` S of the cooling flow is accreted instead of reaching the ISM,
+    S = 1 / (1 + (M_halo_BH / M_halo)^BH_switch_slope) switching accretion on around
+    the halo mass where supernova-driven outflows stop being buoyant (Bower+17).
+    The hole keeps (1 - eps_r) of that mass. A power ``eps_AGN`` Mdot c^2 (radiative
+    efficiency times coupling) goes into the CGM: the share ``f_CR_AGN`` as cosmic
+    rays where the model has them, the rest as heat. No Eddington limit, seed or
+    black-hole mass dependence.
+    """
+    switch = 1.0 / (1.0 + (theta["M_halo_BH"] / M_halo) ** theta["BH_switch_slope"])
+    dM_acc = theta["f_BH"] * switch * dM_cool
+    L = theta["eps_AGN"] * dM_acc * C_LIGHT ** 2
+    f_cr = theta["f_CR_AGN"] if cosmic_rays else 0.0
+    return dict(dM_BH_acc=dM_acc, dMZ_BH_acc=Z_CGM * dM_acc,
+                dM_BH=(1.0 - theta["eps_r"]) * dM_acc,
+                dE_AGN_th=(1.0 - f_cr) * L, dE_AGN_CR=f_cr * L)
 
 
 # ---------------------------------------------------------------- fluxes
@@ -308,9 +393,19 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         f_acc, f_wind, f_th, f_kin = 1.0, 1.0, 1.0, 0.0
     v_B = jnp.sqrt(eta_E * theta["E_SN_per_mass"] / jnp.maximum(eta_M, 1e-30))
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
-    dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN
+    dMZ_yield_CGM = theta["eta_Z"] * theta["y_SN"] * dM_SFR
+    esc = wind_escape_terms(
+        s, dM_wind - fount["dM_fount_in"],
+        Z_ISM * dM_wind - fount["dMZ_fount_in"] + dMZ_yield_CGM,
+        fount["wind_energy_factor"] * eta_E * dE_SN, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN - esc["dE_wind_esc"]
+    agn = agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays)
+    disc = disc_terms(
+        s, M_halo, rvir, dM_cool - agn["dM_BH_acc"],
+        (1.0 - theta["f_rec"]) * dM_SFR + dM_wind - fount["dM_fount_ret"], theta)
+    sigma_gas = disc["Sigma_gas"]
     if cosmic_rays:
-        f_cal, sigma_gas = calorimetric_fraction(M_ISM, rvir, theta)
+        f_cal = calorimetric_fraction(sigma_gas, theta)
         dE_wind_CR = theta["eta_CR"] * (1.0 - f_cal) * dE_SN
         # gamma rays: a third of the hadronic part of the losses inside the galaxy
         L_gamma = GAMMA_SHARE * f_cal * theta["eta_CR"] * dE_SN
@@ -318,7 +413,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         f_CR = E_CR / jnp.maximum(E_total, 1e-30)
     else:
         dE_wind_CR, cr, f_CR = 0.0, NO_COSMIC_RAYS, 0.0
-        f_cal, sigma_gas, L_gamma = 0.0, 0.0, 0.0
+        f_cal, L_gamma = 0.0, 0.0
 
     return dict(
         # diagnostics
@@ -335,12 +430,12 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out, dE_out_CR=f_CR * dE_out,
         # metals
         dMZ_in=theta["Z_IGM"] * dM_in, dMZ_cool=Z_CGM * dM_cool,
-        dMZ_yield_CGM=theta["eta_Z"] * theta["y_SN"] * dM_SFR,
+        dMZ_yield_CGM=dMZ_yield_CGM,
         dMZ_yield_ISM=((1.0 - theta["eta_Z"]) * theta["y_SN"] * dM_SFR
                        if ism_metals else 0.0),
         dMZ_wind=Z_ISM * dM_wind, dMZ_out=Z_CGM * dM_out,
         dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
-        **fount,
+        **fount, **esc, **agn, **{k: v for k, v in disc.items() if k != "Sigma_gas"},
     )
 
 
@@ -351,22 +446,24 @@ def derivatives(f, theta, model="hybrid"):
     return dict(
         M_halo=f["dM_halo"],
         M_CGM=(f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_fount_in"]
-               - f["dM_out"]),
-        M_ISM=(f["dM_cool"] - (1.0 - theta["f_rec"]) * f["dM_SFR"] - f["dM_wind"]
-               + f["dM_fount_ret"]),
+               - f["dM_wind_esc"] - f["dM_out"]),
+        M_ISM=(f["dM_cool"] - f["dM_BH_acc"] - (1.0 - theta["f_rec"]) * f["dM_SFR"]
+               - f["dM_wind"] + f["dM_fount_ret"]),
         M_star=(1.0 - theta["f_rec"]) * f["dM_SFR"],
         E_th=(f["dE_in_th"] + f["dE_wind_th"] + f["dE_diss"] + f["dE_CR_heat"]
-              + f["dE_CR_coll_heat"] - f["dE_cool"] - f["dE_out_th"]),
+              + f["dE_CR_coll_heat"] + f["dE_AGN_th"] - f["dE_cool"] - f["dE_out_th"]),
         E_kin=f["dE_in_kin"] + f["dE_wind_kin"] - f["dE_diss"] - f["dE_out_kin"],
-        E_CR=(f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_CR_stream"] - f["dE_CR_heat"]
-              - f["dE_CR_coll"] - f["dE_out_CR"]),
+        E_CR=(f["dE_wind_CR"] + f["dE_AGN_CR"] - f["dE_CR_diff"] - f["dE_CR_stream"]
+              - f["dE_CR_heat"] - f["dE_CR_coll"] - f["dE_out_CR"]),
         M_Z_CGM=(f["dMZ_in"] - f["dMZ_cool"] + f["dMZ_yield_CGM"] + f["dMZ_wind"]
-                 - f["dMZ_fount_in"] - f["dMZ_out"]),
-        M_Z_ISM=((f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"]
-                  + f["dMZ_fount_ret"])
+                 - f["dMZ_fount_in"] - f["dMZ_wind_esc"] - f["dMZ_out"]),
+        M_Z_ISM=((f["dMZ_cool"] - f["dMZ_BH_acc"] + f["dMZ_yield_ISM"] - f["dMZ_locked"]
+                  - f["dMZ_wind"] + f["dMZ_fount_ret"])
                  if ism_metals else 0.0 * f["dMZ_cool"]),
         M_fount=f["dM_fount_in"] - f["dM_fount_ret"],
         M_Z_fount=f["dMZ_fount_in"] - f["dMZ_fount_ret"],
+        M_BH=f["dM_BH"],
+        J_ISM=f["dJ_ISM"],
     )
 
 
@@ -376,7 +473,8 @@ def floor_state(s):
     for k in ("M_CGM", "M_ISM", "M_star"):
         out[k] = jnp.maximum(s[k], 1e-30 * M_SUN)
     out["E_th"] = jnp.maximum(s["E_th"], 1e-30)
-    for k in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount"):
+    for k in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount", "M_BH",
+              "J_ISM"):
         out[k] = jnp.maximum(s[k], 0.0)
     return out
 
@@ -389,8 +487,11 @@ def initial_state(M_halo_init, z_start, theta):
     M_CGM = jnp.maximum(theta["f_CGM_init"] * fb_M, jnp.minimum(1e6 * M_SUN, 0.05 * fb_M))
     M_ISM = jnp.minimum(1e6 * M_SUN, 0.01 * fb_M)
     M_star = jnp.minimum(1e6 * M_SUN, 0.001 * fb_M)
-    Tvir = T_vir(M_halo_init, r_vir(M_halo_init, z_start, theta))
-    return dict(M_halo=M_halo_init, M_CGM=M_CGM, M_ISM=M_ISM, M_star=M_star,
+    rvir = r_vir(M_halo_init, z_start, theta)
+    Tvir = T_vir(M_halo_init, rvir)
+    j_halo = jnp.sqrt(2.0 * G * M_halo_init * rvir) * theta["lambda_spin"]
+    return dict(M_BH=0.0 * M_CGM, J_ISM=j_halo * M_ISM,
+                M_halo=M_halo_init, M_CGM=M_CGM, M_ISM=M_ISM, M_star=M_star,
                 E_th=(K_B * Tvir / MU) * M_CGM, E_kin=0.0 * M_CGM, E_CR=0.0 * M_CGM,
                 M_Z_CGM=theta["Z_IGM"] * M_CGM, M_Z_ISM=theta["Z_IGM"] * M_ISM,
                 M_fount=0.0 * M_CGM, M_Z_fount=0.0 * M_CGM)

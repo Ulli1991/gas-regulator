@@ -39,11 +39,14 @@ from .cooling import get_table, simple_cooling
 from .cosmology import age_of_z
 from .physics import (
     NO_COSMIC_RAYS,
+    agn_terms,
+    disc_terms,
     fountain_terms,
     halo_accretion,
     nfw_vmax,
     r_vir,
     specific_velocity,
+    wind_escape_terms,
 )
 
 MU_P23 = 0.59 * M_P
@@ -188,7 +191,15 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
     dM_SFR = M_ISM / t_dep
     dM_wind = eta_M * dM_SFR
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
-    dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2
+    esc = wind_escape_terms(
+        {**s, "E_CR": 0.0 * E_th}, dM_wind - fount["dM_fount_in"],
+        Z_ISM * dM_wind - fount["dMZ_fount_in"],
+        fount["wind_energy_factor"] * dM_wind * v_B ** 2, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2 - esc["dE_wind_esc"]
+    agn = agn_terms(M_halo, dM_cool, Z_CGM, theta, False)
+    disc = disc_terms(s, M_halo, rvir, dM_cool - agn["dM_BH_acc"],
+                      (1.0 - theta["f_rec"]) * dM_SFR + dM_wind - fount["dM_fount_ret"],
+                      theta)
 
     # venting of an over-pressurised CGM on the halo dynamical time
     E_total = E_th + E_kin
@@ -216,7 +227,7 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
         dMZ_in=Z_in * dM_in, dMZ_cool=Z_CGM * dM_cool, dMZ_yield_CGM=zero,
         dMZ_yield_ISM=theta["y_SN"] * dM_SFR, dMZ_wind=Z_ISM * dM_wind,
         dMZ_out=Z_CGM * dM_out, dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
-        **fount,
+        **fount, **esc, **agn, **disc,
     )
 
 

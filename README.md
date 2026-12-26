@@ -94,7 +94,7 @@ defaults.
 `turb` model. A share `eta_CR` (default 0.1) of the supernova energy goes into CRs,
 separate from `eta_E`. A fraction `Σ_gas / (Σ_gas + Sigma_crit_CR)` of it is lost to
 collisions inside the galaxy and never reaches the CGM; `Σ_gas` is the mean gas
-surface density inside `r_disc_fraction · r_vir`, and the flux `L_gamma` is the
+surface density of the gas disc (see Galaxy below), and the flux `L_gamma` is the
 γ-ray luminosity of those losses. In the CGM the CRs are taken to follow the steady
 profile of diffusion from a central source and lose energy by
 
@@ -115,21 +115,59 @@ stellar mass at z = 0 relative to the same model without CRs is
 
 | | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
 |---|---|---|---|
-| default | −1.8% | +0.8% | −7.3% |
+| default | −2.0% | +0.8% | −7.2% |
 | `kappa_CR_slope = 1` | −1.9% | +0.3% | −2.1% |
 | no losses in the galaxy | −2.8% | −6.7% | −22.5% |
 
-Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 12 by default, 2.8 with
-slope 1, 22 without losses in the galaxy). The losses in the galaxy matter most:
+Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 13 by default, 2.8 with
+slope 1, 22 without losses in the galaxy; the last two rows were measured with a
+fixed disc size of 3% of `r_vir`, before the disc model below). The losses in the galaxy matter most:
 the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way's), so
 more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
 `L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
 Treat the CR results at this mass as bounded by the last two rows.
 
-Not included: adiabatic work on the growing halo, and CRs from AGN or structure
+Not included: adiabatic work on the growing halo, and CRs from structure
 formation. There is no published
 one-zone result to validate the whole module against; each term is tested against
 its definition. `docs/missing_physics.md` lists the references.
+
+## Galaxy: disc size, wind escape, black hole
+
+Three one-zone additions are available in every model. The last two are off by
+default.
+
+- **Gas disc.** The ISM carries an angular momentum `J_ISM`. The cooling flow brings
+  the halo's specific angular momentum `√2 · lambda_spin · V_vir · r_vir` (Mo, Mao &
+  White 1998); stars, winds and black-hole accretion remove gas at the disc's own.
+  The disc scale length is `J_ISM / (2 M_ISM V_vir)` and the gas surface density is
+  taken inside its half-mass radius. Only the cosmic-ray losses use it so far.
+- **Wind escape** (`wind_escape`, 0 to 1). A wind whose termination shock would lie
+  outside `r_vir` leaves the halo with its mass, metals and energy instead of
+  heating the CGM. The shock radius follows from the wind's momentum flux and the
+  CGM pressure, cosmic rays included.
+- **Black hole** (`f_BH`). A share `f_BH` of the cooling flow is accreted once the
+  halo approaches `M_halo_BH` (1e12 M☉). A power `eps_AGN · Ṁ c²` heats the CGM, the
+  share `f_CR_AGN` of it as cosmic rays in the model that has them.
+
+Change in z = 0 stellar mass in the `turbcr` model (from z = 6, default loadings,
+full cooling tables), relative to the same model without the addition:
+
+| | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
+|---|---|---|---|
+| `wind_escape = 1` | +36% | +0.2% | −10% |
+| `f_BH = 1e-4` | 0 | −0.5% | −1.4% |
+| `f_BH = 1e-3` | 0 | −4.7% | −54% |
+
+With `f_BH = 1e-3` the 1e12 M☉ halo ends with a 7e6 M☉ black hole, 1e10 M☉ of ISM and
+a star formation rate of 0.8 M☉/yr, and its CGM is no longer cosmic-ray dominated
+(`P_cr / P_th` falls from 13 to 0.06). Escaping winds raise the stellar mass of
+dwarfs because their energy no longer heats the CGM, and lower it at 1e12 M☉ because
+the mass they carry is lost to the halo.
+
+Not included: an Eddington limit or seed for the black hole, any effect of the
+escaped wind on later accretion, and a star formation law that uses the disc's
+surface density.
 
 ## Install
 

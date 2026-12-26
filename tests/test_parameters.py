@@ -12,7 +12,7 @@ ACTIVE_IN = {
     "R_turb_fraction": "turb", "c_NFW": "turb-ts",
     "eta_CR": "turbcr", "kappa_CR": "turbcr", "beta_plasma": "turbcr",
     "f_CR_stream": "turbcr", "kappa_CR_radius": "turbcr", "kappa_CR_slope": "turbcr",
-    "Sigma_crit_CR": "turbcr", "r_disc_fraction": "turbcr",
+    "Sigma_crit_CR": "turbcr", "f_CR_AGN": "turbcr",
     "Lambda_norm": "simple", "T_norm": "simple", "alpha_cool_low": "simple",
     "alpha_cool_high": "simple", "T_transition": "simple",
     "fire_tdep_scale": "fire2", "fire_eta_M_scale": "fire2", "fire_vB_scale": "fire2",
@@ -40,7 +40,8 @@ def test_every_numeric_parameter_changes_the_right_hand_side(key):
     variant = VARIANT[ACTIVE_IN.get(key, "hybrid")]
     rng = np.random.default_rng(3)
     base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5,
-            "f_fountain": 0.2, "f_fountain_wind": 0.5, "kappa_CR_slope": 0.5}
+            "f_fountain": 0.2, "f_fountain_wind": 0.5, "kappa_CR_slope": 0.5,
+            "wind_escape": 0.6, "f_BH": 1e-3}
     moved = False
     for hot in (True, False, True, False):
         z, s = random_state(rng, hot=hot)

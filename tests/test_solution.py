@@ -17,7 +17,7 @@ PINNED = {
     "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
     "turb": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
     # turbcr: recomputed when the cosmic-ray terms were rewritten
-    "turbcr": dict(M_star=9.7765e8, M_CGM=3.7368e7, T_CGM=3.5367e6, Z_CGM=1.4872),
+    "turbcr": dict(M_star=9.7463e8, M_CGM=4.2008e7, T_CGM=3.2648e6, Z_CGM=1.3811),
 }
 
 
@@ -50,7 +50,8 @@ def _budget(model, n=4000):
                  E_th=r.get("E_th", r["E_CGM"])[i], E_kin=r.get("E_kin", np.zeros(n))[i],
                  E_CR=r.get("E_CR", np.zeros(n))[i],
                  M_Z_CGM=r["M_Z_CGM"][i] * M_SUN,
-                 M_Z_ISM=r.get("M_Z_ISM", np.zeros(n))[i] * M_SUN)
+                 M_Z_ISM=r.get("M_Z_ISM", np.zeros(n))[i] * M_SUN,
+                 J_ISM=r["J_ISM"][i] * M_SUN * 3.086e21 * 1e5)     # from Msun kpc km/s
         f = physics.fluxes(r["redshift"][i], s, 1e11 * M_SUN, theta, model=model)
         rows.append({k: float(v) for k, v in f.items()})
     f = {k: np.array([row[k] for row in rows]) for k in rows[0]}

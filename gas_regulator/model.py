@@ -12,13 +12,15 @@ import jax.numpy as jnp
 import numpy as np
 
 from . import fire2
-from .constants import GYR, K_B, M_SUN, MU, Z_SUN
+from .constants import GYR, K_B, KPC, M_SUN, MU, Z_SUN
 from .cooling import get_table, resolve_table_path
 from .cosmology import age_of_z, hubble, z_of_t
 from .parameters import split_params
 from .physics import (
     ENERGY_KEYS,
+    EXTRA_KEYS,
     FOUNTAIN_KEYS,
+    J_UNIT,
     STATE_KEYS,
     T_vir,
     derivatives,
@@ -51,14 +53,16 @@ def halo_mass_at(M_halo_z0, z, theta):
 
 
 def _units(model, e_unit):
-    """Scaling of each state component: Msun for masses, e_unit for energies."""
-    return {k: (e_unit if k in ENERGY_KEYS else M_SUN) for k in STATE_KEYS[model]}
+    """Scaling of each state component: Msun for masses, e_unit for energies and
+    Msun kpc (100 km/s) for the angular momentum."""
+    return {k: (e_unit if k in ENERGY_KEYS else J_UNIT if k == "J_ISM" else M_SUN)
+            for k in STATE_KEYS[model]}
 
 
 def _unpack(y, model, e_unit):
     units = _units(model, e_unit)
     s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS):
+    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS, *EXTRA_KEYS):
         s.setdefault(k, jnp.zeros_like(s["M_halo"]))
     return s
 
@@ -144,9 +148,10 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     Returns
     -------
     dict of JAX arrays, time along the last axis: M_halo, M_CGM, M_ISM, M_star,
-    M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount [Msun], E_th, E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM,
-    Z_ISM [Z_sun], redshift, time [Gyr], and ``success`` (False where the
-    integration stopped early; those states are not valid) and ``num_steps``.
+    M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount, M_BH [Msun], J_ISM [Msun kpc km/s], E_th,
+    E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM, Z_ISM [Z_sun], redshift, time [Gyr],
+    and ``success`` (False where the integration stopped early; those states are not
+    valid) and ``num_steps``.
     """
     theta, model, use_ts, cooling, table = _prepare(params)
     M0 = jnp.asarray(M_halo_z0, dtype=jnp.float64) * M_SUN
@@ -166,7 +171,9 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)
     M_ISM = jnp.maximum(s["M_ISM"], 1e-30 * M_SUN)
     out = {k: s[k] / M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star",
-                                     "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount")}
+                                     "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount",
+                                     "M_BH")}
+    out["J_ISM"] = s["J_ISM"] / (M_SUN * KPC * 1e5)
     out.update(
         E_th=s["E_th"], E_kin=s["E_kin"], E_CR=s["E_CR"],
         E_CGM=s["E_th"] + s["E_kin"] + s["E_CR"],

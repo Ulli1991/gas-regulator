@@ -335,7 +335,8 @@ def test_initial_state_is_virialised_gas_at_the_igm_metallicity():
 
 @pytest.mark.parametrize("model,use_ts", CASES)
 def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
-    """The solver's vector field: masses in Msun, energies in e_unit, ordered as
+    """The solver's vector field: masses in Msun, energies in e_unit, the angular
+    momentum of the ISM in Msun kpc (100 km/s), ordered as
     STATE_KEYS, evaluated at the redshift of cosmic time t."""
     from gas_regulator.cosmology import age_of_z
     theta = theta_of()
@@ -344,6 +345,7 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
         _, d = evaluate(model, z, s, M0, theta, use_ts)
         keys = P.STATE_KEYS[model]
         unit = {k: (e_unit if k.startswith("E_") else M_SUN) for k in keys}
+        unit["J_ISM"] = M_SUN * 3.086e21 * 1e7      # Msun kpc (100 km/s)
         y = np.array([s[k] / unit[k] for k in keys])
         with jax.disable_jit():
             got = np.asarray(model_mod._vector_field(

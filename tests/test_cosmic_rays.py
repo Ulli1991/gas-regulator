@@ -35,12 +35,14 @@ def test_defaults():
 def test_injection_is_the_share_that_escapes_the_galaxy():
     """eta_CR of the SN energy goes into CRs; a share Sigma / (Sigma + Sigma_crit)
     is lost inside the galaxy, Sigma being half the ISM mass over the area inside
-    r_disc_fraction r_vir. A third of the hadronic part of that loss is gamma rays."""
-    theta = theta_of(eta_CR=0.07, Sigma_crit_CR=0.02, r_disc_fraction=0.04)
+    the half-mass radius 1.678 r_d of the gas disc, r_d = J_ISM / (2 M_ISM V_vir)
+    (test_galaxy.py). A third of the hadronic part of that loss is gamma rays."""
+    theta = theta_of(eta_CR=0.07, Sigma_crit_CR=0.02)
     for z, s in draws(6):
         f, _ = evaluate(z, s, theta)
         R, _ = virial(s["M_halo"], z)
-        sigma = 0.5 * s["M_ISM"] / (np.pi * (0.04 * R) ** 2)
+        r_d = s["J_ISM"] / s["M_ISM"] / (2 * np.sqrt(G * s["M_halo"] / R))
+        sigma = 0.5 * s["M_ISM"] / (np.pi * (1.678 * r_d) ** 2)
         f_cal = sigma / (sigma + 0.02)
         assert rel(f["Sigma_gas"], sigma) < 1e-12 and rel(f["f_cal"], f_cal) < 1e-12
         injected = 0.07 * E_SN * f["dM_SFR"]
@@ -240,7 +242,8 @@ def test_run_settles_where_injection_balances_the_losses():
     assert cr["M_star"][-1] < no["M_star"][-1]
     theta = theta_of(**base, enable_cosmic_rays=True)
     s = {k: cr[k][-1] * M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star", "M_Z_CGM",
-                                         "M_Z_ISM", "M_fount", "M_Z_fount")}
+                                         "M_Z_ISM", "M_fount", "M_Z_fount", "M_BH")}
+    s["J_ISM"] = cr["J_ISM"][-1] * M_SUN * 1e3 * PC * 1e5
     s.update(E_th=cr["E_th"][-1], E_kin=cr["E_kin"][-1], E_CR=cr["E_CR"][-1])
     f = physics.fluxes(0.0, s, 1e12 * M_SUN, theta, model="turbcr",
                        cooling_table=cr["cooling_table"])

@@ -97,7 +97,26 @@ default_params = {
     # for kappa_ISM = 3e28 cm^2/s and a CR scale height H = 1 kpc: 0.045 g/cm^2,
     # 215 Msun/pc^2. Sigma_gas is taken inside r_disc_fraction * r_vir.
     "Sigma_crit_CR": 0.045,
-    "r_disc_fraction": 0.03,
+
+    # Gas disc: halo spin parameter; the disc scale length is lambda r_vir / sqrt(2)
+    # when the ISM carries the halo's specific angular momentum
+    "lambda_spin": 0.035,
+
+    # Wind escape (off by default): the largest share of the wind that leaves the
+    # halo, reached when its termination shock lies far outside r_vir, and the
+    # steepness of the transition in r_ts / r_vir
+    "wind_escape": 0.0,
+    "wind_escape_slope": 4.0,
+
+    # Black hole (off by default): share of the cooling flow accreted, the halo mass
+    # and steepness of the switch, the radiative efficiency, the power coupled to
+    # the CGM in units of Mdot c^2, and the share of that power in cosmic rays
+    "f_BH": 0.0,
+    "M_halo_BH": 1e12 * M_SUN,
+    "BH_switch_slope": 2.0,
+    "eps_r": 0.1,
+    "eps_AGN": 5e-3,
+    "f_CR_AGN": 0.1,
     "beta_plasma": 100.0,         # thermal over magnetic pressure; sets v_A
     "f_CR_stream": 1.0,           # streaming speed / v_A
 

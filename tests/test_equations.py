@@ -338,3 +338,19 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
                 use_nfw_ts=use_ts, cooling="simple", cooling_table=None))
         want = np.array([d[k] / unit[k] for k in keys])
         np.testing.assert_allclose(got, want, rtol=1e-8)
+
+
+def test_floors_keep_a_slightly_negative_state_physical():
+    """An implicit step can overshoot a reservoir below zero. The floors must return
+    a state the fluxes can be evaluated on, and no flux may change sign with it."""
+    z, s = random_state(RNG)
+    neg = {**s, "E_kin": -1e-3 * s["E_th"], "E_CR": -1e-3 * s["E_th"],
+           "M_Z_CGM": -1.0, "M_Z_ISM": -1.0, "M_ISM": -1.0}
+    floored = {k: float(v) for k, v in P.floor_state(neg).items()}
+    for key in ("E_kin", "E_CR", "M_Z_CGM", "M_Z_ISM"):
+        assert floored[key] == 0.0, key
+    assert floored["M_ISM"] > 0.0 and floored["E_th"] == s["E_th"]
+    assert float(P.specific_velocity(-1e40, s["M_CGM"])) == pytest.approx(1e-10)
+    # cosmic rays cannot diffuse out of an empty (overshot) reservoir
+    f, _ = evaluate("turbcr", z, {**s, "E_CR": -1e-3 * s["E_th"]}, s["M_halo"], theta_of())
+    assert f["dE_CR_diff"] == 0.0

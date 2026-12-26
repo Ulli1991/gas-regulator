@@ -79,6 +79,15 @@ pytest -m "not slow"    # seconds
 pytest                  # full suite, several minutes
 ```
 
+`tools/mutate_gate.py` breaks the model's right-hand side one line at a time and
+checks that the equation tests fail; CI requires at least 80% of the breaks to be
+caught (currently all 101 are):
+
+```bash
+python tools/mutate_gate.py --file gas_regulator/physics.py --lines 38-268 \
+    --max-mutants 200 --cmd "pytest -q -x tests/test_equations.py"
+```
+
 ## References
 
 - Carr et al. 2023 (the baseline model)

@@ -3,12 +3,18 @@
 Nothing here integrates at import time; the reusable solves are session-scoped
 fixtures so a given configuration is integrated (and compiled) once.
 """
+import os
+
 import numpy as np
 import pytest
 
-import gas_regulator  # noqa: F401  (enables 64-bit JAX before anything else)
+import gas_regulator
 from gas_regulator import default_params, run_single_halo
 from gas_regulator.parameters import split_params
+
+# Pin the bundled z = 0 table: the reference values below were computed with it, and
+# a full redshift set in data/cooling_tables/ would otherwise be picked up instead.
+os.environ["GAS_REGULATOR_COOLING_TABLES"] = gas_regulator.cooling.BUNDLED_TABLE
 
 # Constants written out here, independently of gas_regulator.constants (CGS).
 G = 6.674e-8

@@ -7,7 +7,7 @@ name = "gas-regulator"
 version = "0.3.0"
 description = "Differentiable gas-regulator model of star formation regulated by a hot CGM (Carr+23), with turbulence and cosmic-ray extensions."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "numpy",
     "jax",

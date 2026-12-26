@@ -10,7 +10,8 @@ from gas_regulator.parameters import STATIC_KEYS, THETA_KEYS, split_params
 ACTIVE_IN = {
     "f_thermal_accretion": "turb", "f_thermal_wind": "turb",
     "R_turb_fraction": "turb", "c_NFW": "turb-ts",
-    "eta_CR": "turbcr", "kappa_CR": "turbcr",
+    "eta_CR": "turbcr", "kappa_CR": "turbcr", "beta_plasma": "turbcr",
+    "f_CR_stream": "turbcr",
     "Lambda_norm": "simple", "T_norm": "simple", "alpha_cool_low": "simple",
     "alpha_cool_high": "simple", "T_transition": "simple",
     "fire_tdep_scale": "fire2", "fire_eta_M_scale": "fire2", "fire_vB_scale": "fire2",

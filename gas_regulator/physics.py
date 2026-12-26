@@ -8,7 +8,9 @@ hybrid  Carr+23 masses and energy with an ISM metal reservoir: a share eta_Z of 
         yield goes to the CGM, the rest to the ISM, and winds carry ISM metals.
 turb    hybrid with the CGM energy split into thermal and turbulent parts
         (inspired by, but not identical to, Pandya+23).
-turbcr  turb plus a cosmic-ray energy reservoir.
+turbcr  turb plus a cosmic-ray energy reservoir with diffusive and streaming escape,
+        streaming and collisional heating of the gas, and pressure support; see
+        ``cosmic_ray_terms``.
 fire2   Pandya+23 as published, with its FIRE-2 fits; implemented in ``fire2.py``.
 
 All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
@@ -26,7 +28,7 @@ after ``tau_fountain`` halo dynamical times. See ``fountain_terms``.
 """
 import jax.numpy as jnp
 
-from .constants import GYR, K_B, M_SUN, MU, MU_H, YEAR, G
+from .constants import GYR, K_B, M_P, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
@@ -130,6 +132,53 @@ def loadings(M_halo_z0, z, theta):
     return eta_M, eta_E
 
 
+# ---------------------------------------------------------------- cosmic rays
+# Collisional losses of GeV protons per unit volume, Lambda (n_n + 0.28 n_e) e_cr with
+# Lambda = 5.8e-16 cm^3/s: hadronic on nucleons and Coulomb on electrons (Guo & Oh
+# 2008, as used by Chan+19 and Hopkins+20). A sixth of the hadronic loss and all of
+# the Coulomb loss heat the gas; the rest leaves as gamma rays and neutrinos.
+LAMBDA_CR = 5.8e-16
+COULOMB_SHARE = 0.28
+HADRONIC_HEAT_SHARE = 1.0 / 6.0
+ELECTRONS_PER_NUCLEON = 0.875      # fully ionised, X = 0.75
+
+
+def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
+    """Loss and heating rates [erg/s] of a cosmic-ray energy E_CR in the CGM.
+
+    The CRs are taken to follow the steady profile of constant-diffusivity transport
+    from a central source, e_cr ~ 1 / r, which holds E_CR = Edot r_vir^2 / (2 kappa).
+
+    diff    diffusive escape, E_CR / t_diff with t_diff = r_vir^2 / (2 kappa).
+    stream  escape by streaming through r_vir at v_st = f_CR_stream v_A, carrying the
+            enthalpy (4/3) e_cr: (8/3) v_st E_CR / r_vir for that profile.
+    heat    streaming heating of the gas, the volume integral of v_st |grad P_cr|:
+            (2/3) (1 - r0_fraction) v_st E_CR / r_vir. Lost by the CRs, gained by E_th.
+    coll    hadronic and Coulomb losses at the mean CGM density; ``coll_heat`` of
+            it heats the gas.
+
+    The Alfven speed follows from the plasma beta of the CGM,
+    v_A = sqrt(2 P_th / (beta rho)) with P_th / rho = E_th / M_CGM. Adiabatic work on
+    the growing halo is left out, as it is for the gas.
+    """
+    E = jnp.maximum(E_CR, 0.0)
+    v_st = theta["f_CR_stream"] * jnp.sqrt(2.0 * E_th / (theta["beta_plasma"] * M_CGM))
+    x0 = theta["r0_fraction"]
+    n_n = M_CGM / ((4.0 * jnp.pi / 3.0) * rvir ** 3 * (1.0 - x0 ** 3)) / M_P
+    hadronic = LAMBDA_CR * n_n * E
+    coulomb = COULOMB_SHARE * LAMBDA_CR * ELECTRONS_PER_NUCLEON * n_n * E
+    return dict(
+        dE_CR_diff=2.0 * theta["kappa_CR"] * E / rvir ** 2,
+        dE_CR_stream=(8.0 / 3.0) * v_st * E / rvir,
+        dE_CR_heat=(2.0 / 3.0) * (1.0 - x0) * v_st * E / rvir,
+        dE_CR_coll=hadronic + coulomb,
+        dE_CR_coll_heat=HADRONIC_HEAT_SHARE * hadronic + coulomb)
+
+
+NO_COSMIC_RAYS = dict(dE_CR_diff=0.0, dE_CR_stream=0.0, dE_CR_heat=0.0, dE_CR_coll=0.0,
+                      dE_CR_coll_heat=0.0)
+
+
 # ---------------------------------------------------------------- fountain
 def fountain_terms(s, dM_wind, dMZ_wind, v_B, M_halo, rvir, theta):
     """The part of the wind that falls back to the ISM without joining the CGM.
@@ -189,22 +238,25 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         dE_diss = E_kin * v_turb / (theta["R_turb_fraction"] * rvir)
     else:
         v_turb, dE_diss = 0.0, 0.0
-    v_CR = specific_velocity(E_CR, M_CGM) if cosmic_rays else 0.0
+    # CR support velocity: P_cr = E_CR / (3 V) is the pressure of turbulence with
+    # v^2 = E_CR / M_CGM (turbulence: P = (2/3) E_kin / V, v_turb^2 = 2 E_kin / M_CGM)
+    v_CR = specific_velocity(0.5 * E_CR, M_CGM) if cosmic_rays else 0.0
 
-    # cooling flow onto the ISM: M_CGM / (t_cool + t_ff)
+    # cooling flow onto the ISM: M_CGM / (t_cool + t_ff); CR pressure slows the infall
     if use_nfw_ts and turbulent:
         v_max, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
         tff = (r_max / v_max) * jnp.sqrt(1.0 + (v_turb ** 2 + v_CR ** 2) / v_max ** 2)
         net_loss = dE_cool - dE_diss
     else:
-        tff = t_ff(M_halo, rvir)
+        tff = t_ff(M_halo, rvir) * jnp.sqrt(1.0 + v_CR ** 2 / (G * M_halo / rvir))
         net_loss = dE_cool
     t_cool = E_th / jnp.maximum(net_loss, E_th * 1e-20)
     dM_cool = M_CGM / (t_cool + tff)
 
     # outflow of an over-pressurised CGM: the energy above virial leaves in a
-    # sound-crossing time, carrying mass at the mean specific energy
-    E_excess = jnp.maximum(E_total - e_vir * M_CGM, 0.0)
+    # sound-crossing time, carrying mass at the mean specific energy. CRs count half:
+    # the virial theorem weighs relativistic energy by 1, non-relativistic by 2.
+    E_excess = jnp.maximum(E_total - 0.5 * E_CR - e_vir * M_CGM, 0.0)
     dE_out = E_excess * sound_speed(T_CGM) / rvir
     dM_out = dE_out * M_CGM / E_total
 
@@ -229,10 +281,10 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
     dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN
     if cosmic_rays:
         dE_wind_CR = theta["eta_CR"] * dE_SN
-        dE_CR_diff = jnp.maximum(E_CR, 0.0) * theta["kappa_CR"] / rvir ** 2
+        cr = cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta)
         f_CR = E_CR / jnp.maximum(E_total, 1e-30)
     else:
-        dE_wind_CR, dE_CR_diff, f_CR = 0.0, 0.0, 0.0
+        dE_wind_CR, cr, f_CR = 0.0, NO_COSMIC_RAYS, 0.0
 
     return dict(
         # diagnostics
@@ -245,7 +297,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
         # energy
         dE_in_th=f_acc * dE_in, dE_in_kin=(1.0 - f_acc) * dE_in,
         dE_wind_th=f_wind * dE_wind, dE_wind_kin=(1.0 - f_wind) * dE_wind,
-        dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, dE_CR_diff=dE_CR_diff,
+        dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, **cr,
         dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out, dE_out_CR=f_CR * dE_out,
         # metals
         dMZ_in=theta["Z_IGM"] * dM_in, dMZ_cool=Z_CGM * dM_cool,
@@ -269,10 +321,11 @@ def derivatives(f, theta, model="hybrid"):
         M_ISM=(f["dM_cool"] - (1.0 - theta["f_rec"]) * f["dM_SFR"] - f["dM_wind"]
                + f["dM_fount_ret"]),
         M_star=(1.0 - theta["f_rec"]) * f["dM_SFR"],
-        E_th=(f["dE_in_th"] + f["dE_wind_th"] + f["dE_diss"] - f["dE_cool"]
-              - f["dE_out_th"]),
+        E_th=(f["dE_in_th"] + f["dE_wind_th"] + f["dE_diss"] + f["dE_CR_heat"]
+              + f["dE_CR_coll_heat"] - f["dE_cool"] - f["dE_out_th"]),
         E_kin=f["dE_in_kin"] + f["dE_wind_kin"] - f["dE_diss"] - f["dE_out_kin"],
-        E_CR=f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_out_CR"],
+        E_CR=(f["dE_wind_CR"] - f["dE_CR_diff"] - f["dE_CR_stream"] - f["dE_CR_heat"]
+              - f["dE_CR_coll"] - f["dE_out_CR"]),
         M_Z_CGM=(f["dMZ_in"] - f["dMZ_cool"] + f["dMZ_yield_CGM"] + f["dMZ_wind"]
                  - f["dMZ_fount_in"] - f["dMZ_out"]),
         M_Z_ISM=((f["dMZ_cool"] + f["dMZ_yield_ISM"] - f["dMZ_locked"] - f["dMZ_wind"]

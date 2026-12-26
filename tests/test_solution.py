@@ -16,7 +16,8 @@ PINNED = {
     "baseline": dict(M_star=1.0914e9, M_CGM=4.5587e7, T_CGM=3.9454e6, Z_CGM=0.78475),
     "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
     "turb": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
-    "turbcr": dict(M_star=7.0022e8, M_CGM=5.7090e7, T_CGM=1.961e6, Z_CGM=0.8334),
+    # turbcr: recomputed when the cosmic-ray terms were rewritten
+    "turbcr": dict(M_star=9.9910e8, M_CGM=3.4022e7, T_CGM=4.6477e6, Z_CGM=1.8766),
 }
 
 
@@ -85,7 +86,8 @@ def test_baryons_metals_and_energy_are_conserved_over_a_run(model):
     dE_out = f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
     e_vir = 1.381e-16 * f["T_vir"] / (0.6 * 1.673e-24)
     net = integral(e_vir * f["dM_in"] + (f["eta_E"] + eta_CR) * e_sn * f["dM_SFR"]
-                   - f["dE_cool"] - dE_out - f["dE_CR_diff"])
+                   - f["dE_cool"] - dE_out - f["dE_CR_diff"] - f["dE_CR_stream"]
+                   - f["dE_CR_coll"] + f["dE_CR_coll_heat"])
     assert abs(r["E_CGM"][-1] - r["E_CGM"][0] - net) < 2e-5 * injected
 
 

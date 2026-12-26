@@ -14,7 +14,7 @@ the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 | `baseline` | The Carr+23 equations as published: thermal CGM, metals by their Eq. 20 (`y_SN = 0.02`, no ISM metal reservoir). Default. |
 | `hybrid` | Baseline masses and energy, plus an ISM metal reservoir: a share `eta_Z` of the yield goes to the CGM, the rest to the ISM, and winds carry ISM metals. Default `y_SN = 0.033`. |
 | `turb` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
-| `turbcr` | `turb` plus a cosmic-ray energy reservoir. Not taken from either paper. |
+| `turbcr` | `turb` plus a cosmic-ray energy reservoir (see Cosmic rays below). Not taken from either paper. |
 | `fire2` | Pandya et al. (2023) as published: thermal and turbulent CGM energy with the paper's closures and its fits to the FIRE-2 simulations for the depletion time, wind mass loading and specific energy, inflow metallicity, preventive feedback, thermal fractions and eddy scale. Ignores the `eta_*` loadings. |
 
 Select with `params={"model": "baseline" | "hybrid" | "fire2"}`; `enable_turbulence=True`
@@ -87,6 +87,35 @@ and 0.97 at 1e12 M☉: dwarfs vent, Milky Way-mass halos recycle. Limits of the 
 the winds were launched from 300 pc at solar metallicity into an isothermal
 potential with no CGM to run into, and the cold-cloud closure was left at its
 defaults.
+
+## Cosmic rays
+
+`enable_cosmic_rays=True` adds a cosmic-ray (CR) energy reservoir in the CGM to the
+`turb` model. A share `eta_CR` (default 0.1) of the supernova energy arrives as CRs,
+separate from `eta_E`. The CRs are taken to follow the steady profile of diffusion
+from a central source, `e_cr ∝ 1/r`, and lose energy by
+
+- diffusive escape on `r_vir² / (2 κ)`, with `kappa_CR = 3e29` cm²/s;
+- streaming out of the halo at the Alfvén speed, set by `beta_plasma` (default 100,
+  about 17 km/s at 1e6 K) and `f_CR_stream`;
+- streaming heating of the gas, which goes into the thermal energy;
+- hadronic and Coulomb collisions (negligible at CGM densities), part of which
+  heats the gas;
+- venting with the gas when the CGM is over-pressurised.
+
+CR pressure lengthens the infall time of the cooling flow, and a CR erg counts half
+of a thermal one towards unbinding the CGM (virial theorem for relativistic gas).
+
+From z = 6 with the default loadings and the full cooling tables, CRs change the
+stellar mass of a 1e10 M☉ halo by under 1% (`P_cr / P_th = 0.01`), raise it by 19% at
+1e11 M☉, and lower it by 19% at 1e12 M☉, where the CGM becomes CR-dominated and cool.
+The 1e12 M☉ result moves between −8% and −22% for `kappa_CR` from 3e30 to 3e28.
+
+Not included: losses inside the ISM before the CRs escape (so `eta_CR` is the share
+that reaches the CGM), adiabatic work on the growing halo, CRs from AGN or structure
+formation, and any change of the diffusivity with radius. There is no published
+one-zone result to validate the whole module against; each term is tested against
+its definition. `docs/missing_physics.md` lists the references.
 
 ## Install
 

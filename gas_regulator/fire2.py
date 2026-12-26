@@ -37,7 +37,14 @@ import numpy as np
 from .constants import GYR, H0_KMS_MPC, K_B, M_P, M_SUN, OMEGA_M, Z_SUN, G
 from .cooling import get_table, simple_cooling
 from .cosmology import age_of_z
-from .physics import fountain_terms, halo_accretion, nfw_vmax, r_vir, specific_velocity
+from .physics import (
+    NO_COSMIC_RAYS,
+    fountain_terms,
+    halo_accretion,
+    nfw_vmax,
+    r_vir,
+    specific_velocity,
+)
 
 MU_P23 = 0.59 * M_P
 KM = 1e5
@@ -202,7 +209,8 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
         # energy
         dE_in_th=f_th_acc * dE_in, dE_in_kin=(1.0 - f_th_acc) * dE_in,
         dE_wind_th=f_th_wind * dE_wind, dE_wind_kin=(1.0 - f_th_wind) * dE_wind,
-        dE_wind_CR=zero, dE_cool=dE_cool, dE_diss=dE_diss, dE_CR_diff=zero,
+        dE_wind_CR=zero, dE_cool=dE_cool, dE_diss=dE_diss,
+        **dict.fromkeys(NO_COSMIC_RAYS, zero),
         dE_out_th=f_th * dE_out, dE_out_kin=(1.0 - f_th) * dE_out, dE_out_CR=zero,
         # metals
         dMZ_in=Z_in * dM_in, dMZ_cool=Z_CGM * dM_cool, dMZ_yield_CGM=zero,

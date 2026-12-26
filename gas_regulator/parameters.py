@@ -86,8 +86,10 @@ default_params = {
 
     # Cosmic rays; switching them on selects the hybrid-based "turbcr" model
     "enable_cosmic_rays": False,
-    "eta_CR": 0.1,                # CR energy loading, in addition to eta_E
-    "kappa_CR": 3e28,             # cm^2 / s
+    "eta_CR": 0.1,                # share of the SN energy reaching the CGM as CRs
+    "kappa_CR": 3e29,             # cm^2 / s; halo value required by gamma rays
+    "beta_plasma": 100.0,         # thermal over magnetic pressure; sets v_A
+    "f_CR_stream": 1.0,           # streaming speed / v_A
 
     # Cooling: "wiersma" (Wiersma+09 tables) or "simple" (broken power law below)
     "cooling": "wiersma",

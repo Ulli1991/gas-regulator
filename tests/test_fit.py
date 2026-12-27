@@ -205,3 +205,51 @@ def test_linear_parameters_can_be_negative():
     assert out.linear == ("fire_eta_M_slope",) and out.at_bound == ()
     assert abs(out.best["fire_eta_M_slope"] + 0.6) < 0.01
     assert out.chi2 < 1e-3 * out.chi2_start
+
+
+def test_preset_is_well_formed():
+    """The stored fit: every fitted parameter exists, lies inside its bounds, and the
+    targets are the nine relations it was fitted to."""
+    from gas_regulator import default_params, presets
+    assert set(presets.FIT_FREE) <= set(default_params)
+    assert set(presets.FIT_LINEAR) | set(presets.FIT_PRIORS) <= set(presets.FIT_FREE)
+    for n, (lo, hi) in presets.FIT_FREE.items():
+        assert lo < presets.FIRE2CR_FIT[n] < hi, n
+    assert split_params(presets.FIRE2CR_FIT)[1] == "fire2cr"
+    T = presets.fit_targets()
+    assert list(T) == ["smhm_z0", "smhm_z0.5", "smhm_z1", "smhm_z2", "main_sequence",
+                       "gas_fraction", "mzr", "gamma", "black_hole"]
+    assert sum(len(t.M_halo) for t in T.values()) == 31
+    assert T["smhm_z0"].M_halo == presets.FIT_HALOS and T["smhm_z2"].z == 2.0
+    assert T["main_sequence"].M_halo == (1e11, 3e11, 1e12) == T["mzr"].M_halo
+    assert T["gas_fraction"].M_halo == (3e10, 1e11, 3e11, 1e12)
+    assert T["black_hole"].log10_value == (6.70,) and T["black_hole"].sigma == 0.7
+    assert len({t.name for t in T.values()}) == 9
+
+
+@pytest.mark.slow
+def test_evaluate_agrees_with_the_fit_residuals_at_the_best_offsets():
+    """``evaluate`` scores a parameter set as ``fit`` would: with each target's
+    offset at the minimum of its chi^2 including the offset's prior."""
+    from gas_regulator import presets
+    T = list(presets.fit_targets().values())
+    ev = fit.evaluate(T, presets.FIRE2CR_FIT, z_start=6.0)
+    assert ev["n_points"] == 31 and np.isfinite(ev["chi2"])
+    sys = [t for t in T if t.sigma_sys > 0]
+    offsets = np.array([ev["per_target"][t.name]["offset"] for t in sys])
+    assert np.all(np.array([ev["per_target"][t.name]["offset"] for t in T
+                            if t.sigma_sys == 0]) == 0.0)
+
+    def chi2(off):
+        r = np.asarray(fit.residuals(np.zeros(0), (), T, presets.FIRE2CR_FIT, 6.0,
+                                     offsets=off))
+        return float(np.sum(r ** 2))
+    assert rel(chi2(offsets), ev["chi2"]) < 1e-8
+    assert rel(sum(v["chi2"] for v in ev["per_target"].values()), ev["chi2"]) < 1e-12
+    for i in range(len(sys)):           # each offset is at its minimum
+        for d in (-0.02, 0.02):
+            off = offsets.copy()
+            off[i] += d
+            assert chi2(off) > ev["chi2"]
+    first = ev["per_target"][T[0].name]
+    assert np.allclose(first["pulls"], first["residuals"] / T[0].sigmas)

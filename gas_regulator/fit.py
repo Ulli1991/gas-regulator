@@ -337,6 +337,35 @@ def residuals(log10_x, names, targets, params=None, z_start=10.0, offsets=None,
     return jnp.concatenate(out)
 
 
+def evaluate(targets, params=None, z_start=10.0, **solve_kwargs):
+    """How well a fixed parameter set matches ``targets``, without fitting.
+
+    Returns a dict with ``chi2`` (total), ``n_points`` and ``per_target``: target
+    name -> dict of ``chi2``, ``offset`` [dex], ``residuals`` [dex, model - observed]
+    and ``pulls`` [(residual - offset) / sigma]. For a target with a common-mode
+    error the offset is the one that minimises its chi^2 including the offset's
+    prior, so the numbers match what ``fit`` reports at the same parameters.
+    """
+    masses, index, zs, z_index = _layout(targets)
+    obs = predict(masses, params, z_start, z=zs, **solve_kwargs)
+    out, total, n = {}, 0.0, 0
+    for t, idx, iz in zip(targets, index, z_index, strict=True):
+        model = np.log10(np.maximum(np.asarray(obs[t.observable][iz][idx]), 1e-300))
+        r = model - np.asarray(t.log10_value)
+        ok = np.asarray(obs["success"][iz][idx]) & np.isfinite(r)
+        r = np.where(ok, r, 10.0 * t.sigmas)
+        w = 1.0 / t.sigmas ** 2
+        offset = (np.sum(w * r) / (np.sum(w) + 1.0 / t.sigma_sys ** 2)
+                  if t.sigma_sys > 0 else 0.0)
+        pulls = (r - offset) / t.sigmas
+        chi2 = float(np.sum(pulls ** 2) + ((offset / t.sigma_sys) ** 2
+                                           if t.sigma_sys > 0 else 0.0))
+        out[t.name] = dict(chi2=chi2, offset=float(offset), residuals=r, pulls=pulls)
+        total += chi2
+        n += len(r)
+    return dict(chi2=total, n_points=n, per_target=out)
+
+
 @dataclass
 class FitResult:
     names: tuple

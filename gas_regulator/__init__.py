@@ -23,6 +23,7 @@ from . import (  # noqa: E402
     fit,
     histories,
     physics,
+    presets,
 )
 from .model import (  # noqa: E402
     SolverError,
@@ -35,5 +36,6 @@ from .parameters import default_params  # noqa: E402
 
 __version__ = "0.3.0"
 __all__ = ["SolverError", "behroozi19", "constants", "cooling", "cosmology",
-           "default_params", "fit", "halo_mass_at", "histories", "physics", "run_halo_grid",
+           "default_params", "fit", "halo_mass_at", "histories", "physics", "presets",
+           "run_halo_grid",
            "run_single_halo", "solve"]

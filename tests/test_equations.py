@@ -349,7 +349,7 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
         y = np.array([s[k] / unit[k] for k in keys])
         with jax.disable_jit():
             got = np.asarray(model_mod._vector_field(
-                float(age_of_z(z)), y, (theta, M0, e_unit), model=model,
+                float(age_of_z(z)), y, (theta, M0, e_unit, None), model=model,
                 use_nfw_ts=use_ts, cooling="simple", cooling_table=None))
         want = np.array([d[k] / unit[k] for k in keys])
         np.testing.assert_allclose(got, want, rtol=1e-8)

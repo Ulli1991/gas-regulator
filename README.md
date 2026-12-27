@@ -256,6 +256,8 @@ split into 0.1 dex per point plus the common-mode term is a choice made here.
 | 3. + main sequence | 0.73 ± 0.12 | 4.2 ± 0.27 | −0.91 | 2.9 (not converged in 40 evaluations) |
 | 4. all targets; depletion time, yield and CR loss also free | 0.73 ± 0.03 | 3.9 ± 0.10 | −0.14 | 2.1 |
 | 5. fit 4 plus slopes in V_vir on depletion time and mass loading | 0.67 ± 0.04 | 3.2 ± 0.17 | −0.38 | 2.1 |
+| 6. fit 5 plus powers of (1 + z) on mass loading and wind speed | 0.77 ± 0.12 | 0.48 ± 0.40 | | 1.5 |
+| 7. fit 6 plus a black hole and its mass at 1e12 M☉ | 0.53 ± 0.07 | 2.7 ± 0.19 | | 0.84 |
 
 In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN` =
 0.0175 (± 0.08 dex) and `Sigma_crit_CR` = 0.027 g/cm² (± 0.29 dex).
@@ -285,11 +287,45 @@ In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN`
   gas-fraction offset grows to −0.50 dex). The specific SFR of a regulator follows
   its inflow and winds, not its depletion time, so the misfit is one of timing:
   dwarfs form their stars too early and massive halos are not quenched.
+- **Redshift dependence alone helps but is not the answer** (fit 6): χ² falls to
+  30.8 with the mass loading rising as (1 + z)^3.4±1.1, but the main sequence is
+  still 2.2σ low at 1e11 M☉ and 2.4σ high at 1e12 M☉.
+- **With a black hole everything fits** (fit 7): χ² = 16.9 over 31 points and 11
+  parameters, no residual beyond 1.5σ. The extra redshift powers then go to zero
+  (0.9 ± 0.9 on the mass loading, 0.0 ± 0.2 on the wind speed): the black hole, not
+  redshift evolution, was what the data asked for. What remains significant is a
+  flatter depletion time, t_dep ∝ V_vir^(−3 + 1.6±0.4) relative to FIRE-2, and a
+  steeper mass loading (slope −1.4 ± 0.7). The fitted values:
+
+  | parameter | value | 1σ |
+  |---|---|---|
+  | `fire_vB_scale` | 0.53 | 0.07 dex |
+  | `fire_eta_M_scale` | 2.7 | 0.19 dex |
+  | `fire_tdep_scale` | 0.71 | 0.22 dex |
+  | `fire_tdep_slope` | 1.59 | 0.37 |
+  | `fire_eta_M_slope` | −1.41 | 0.71 |
+  | `fire_eta_M_zslope` | 0.92 | 0.92 |
+  | `fire_vB_zslope` | 0.00 | 0.24 |
+  | `y_SN` | 0.022 | 0.12 dex |
+  | `Sigma_crit_CR` | 0.031 | 0.30 dex |
+  | `f_BH` | 1.8e-4 | 0.72 dex |
+  | `eps_AGN` | 0.0099 | 0.72 dex |
+
+  It gives black holes of 10^6.0, 10^7.1 and 10^7.5 M☉ at 3e11, 1e12 and 2e12 M☉
+  (target: 10^6.7±0.7 at 1e12 M☉, the late-type relation of Greene+20 at M★ = 3e10
+  M☉), P_cr/P_th of 0.1 in the CGM at 1e12 M☉ and above and 1-2 at 1e11-3e11 M☉, and
+  a yield and CR loss surface density within their priors of the defaults.
+- Caveats on fit 7: `f_BH` and `eps_AGN` are each uncertain by 0.7 dex (their product
+  sets the heating; one black-hole mass barely separates them); gas fractions still
+  sit 0.2-0.3 dex below the data (offset −0.27 dex, at its prior width); the main
+  sequence is fitted at 1e11-1e12 M☉ only and the 2e12 M☉ halo is 0.5 dex above it;
+  the 3e10 M☉ halo is 1.2σ low in M★ and 0.7 dex low in metallicity (not a target
+  there). Errors are local Gaussian estimates.
 - The CGM stays light: 1e10 M☉ at 1e12 M☉, against roughly 1e11 observed. It is not
   a target.
 
-With a black hole (fitted before the anchor correction, to M★(z = 0) over 1e10 to
-3e12 M☉): `f_BH` = 1.8e-4 (± 0.44 dex) with cosmic rays and 2.6e-4 (± 0.28 dex)
+Earlier black-hole fits (before the anchor correction, to M★(z = 0) only, over 1e10
+to 3e12 M☉): `f_BH` = 1.8e-4 (± 0.44 dex) with cosmic rays and 2.6e-4 (± 0.28 dex)
 without, giving 5e6 and 7e6 M☉ black holes at 1e12 M☉.
 
 ### Gradients

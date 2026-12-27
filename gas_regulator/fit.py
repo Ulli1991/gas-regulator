@@ -156,8 +156,8 @@ def fit(targets, free, params=None, z_start=10.0, max_evaluations=40, **solve_kw
     Returns a ``FitResult``. The covariance is the inverse of J^T J at the best fit
     (J the Jacobian of the residuals): a local, Gaussian estimate that ignores
     model error and any parameter held fixed. The Jacobian is exact (forward mode
-    through the solver); if that returns non-finite values, which happens for some
-    parameter sets, the fit switches to central differences and says so in
+    through the solver); if that ever returns non-finite values, the fit switches
+    to central differences and says so in
     ``FitResult.jacobian``.
     """
     params = dict(params or {})

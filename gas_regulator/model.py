@@ -72,9 +72,16 @@ def flux_function(model):
     return fire2.fluxes if model.startswith("fire2") else fluxes
 
 
+STATE_BOUND = 1e25     # in solver units (Msun, e_unit, J_UNIT); real states are < 1e16
+
+
 def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
                   tabulated=False):
     theta, M_halo_z0, e_unit, hist = args
+    # A diverging iteration of the implicit solve can ask for the rates at absurd
+    # states (1e150 Msun), where they overflow. Such a step is rejected, but a
+    # non-finite value in it still poisons the derivatives of the solve.
+    y = jnp.clip(y, -STATE_BOUND, STATE_BOUND)
     s = floor_state(_unpack(y, model, e_unit))
     halo = None
     if tabulated:       # dM/dt = M dlnM/dt and c_NFW, linear in time between nodes

@@ -16,6 +16,7 @@ The code may assemble these in any form; the tests check that its derivatives
 satisfy them, and each closure against its definition.
 """
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from conftest import (
@@ -37,6 +38,7 @@ from scipy.integrate import quad
 
 from gas_regulator import model as model_mod
 from gas_regulator import physics as P
+from gas_regulator.parameters import split_params
 
 RNG = np.random.default_rng(1)
 E_SN = 1e51 / (100 * M_SUN)
@@ -353,6 +355,36 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
                 use_nfw_ts=use_ts, cooling="simple", cooling_table=None))
         want = np.array([d[k] / unit[k] for k in keys])
         np.testing.assert_allclose(got, want, rtol=1e-8)
+
+
+def test_vector_field_stays_finite_at_the_absurd_states_of_a_diverging_solve():
+    """A diverging iteration of the implicit solve asks for the rates at states like
+    +-1e151 Msun (seen at 1e12 Msun in fire2 where the cooling tables begin). The
+    rates and their derivatives must stay finite there, or the gradients of the whole
+    solve are lost even though the step is rejected."""
+    from gas_regulator.cooling import resolve_table_path
+    from gas_regulator.cosmology import age_of_z
+    theta, model, _, _, table = split_params({"model": "fire2"})
+    keys = P.STATE_KEYS[model]
+    y = dict.fromkeys(keys, 0.0)
+    y.update(M_halo=1.46e10, M_CGM=-7.11e151, M_ISM=7.11e151, M_star=6.87e147,
+             E_th=-2.98e155, E_kin=3.27e150, M_Z_CGM=-8.7e147, M_Z_ISM=8.93e147,
+             J_ISM=2.42e151)
+    y = jnp.array([y[k] for k in keys])
+
+    def field(y):
+        return model_mod._vector_field(
+            float(age_of_z(8.986)), y, (theta, 1e12 * M_SUN, 1e57, None), model=model,
+            use_nfw_ts=False, cooling="wiersma", cooling_table=resolve_table_path(table))
+    assert np.all(np.isfinite(np.asarray(field(y))))
+    assert np.all(np.isfinite(np.asarray(jax.jacfwd(field)(y))))
+    assert np.all(np.isfinite(np.asarray(jax.jacrev(field)(y))))
+    # states inside the bound are untouched
+    ok = jnp.abs(y) < 1e16
+    small = jnp.where(ok, y, 1.0)
+    np.testing.assert_array_equal(np.asarray(jnp.clip(small, -model_mod.STATE_BOUND,
+                                                      model_mod.STATE_BOUND)),
+                                  np.asarray(small))
 
 
 def test_floors_keep_a_slightly_negative_state_physical():

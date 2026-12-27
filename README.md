@@ -244,12 +244,19 @@ Things to know before relying on these:
   shortcoming of the loss model, not as a measurement.
 - Uncertainties are a local Gaussian estimate from the Jacobian and ignore model
   error. For a parameter on a bound (`at_bound`) they mean nothing.
-- The Jacobian is meant to be exact, by forward-mode differentiation through the
-  solver (`solve(..., forward_mode=True)`), but that returned non-finite values in
-  all three fits above, and they ran on the central-difference fallback
-  (`FitResult.jacobian` says which was used). Reverse-mode gradients of single
-  runs work in most cases but fail in some others. The cause is inside the
-  implicit solve and is not yet found.
+- The Jacobian is exact, by forward-mode differentiation through the solver
+  (`solve(..., forward_mode=True)`), with a central-difference fallback if it ever
+  returns non-finite values; `FitResult.jacobian` says which was used. The first
+  two fits above use the exact Jacobian; the third was run before the fix below and
+  used the fallback.
+
+Gradients used to fail for halos of 1e12 M☉ and above without cosmic rays. Where the
+cooling tables begin (z ≈ 9), one iteration of the implicit solve diverged to states
+of 1e151 M☉, at which the rates overflowed. The solver rejected that step, so results
+were unaffected, but the non-finite value broke the derivatives of the whole solve.
+The solver now evaluates the rates on a bounded state (`STATE_BOUND`), and forward-
+and reverse-mode gradients agree with finite differences to 0.1-3% for `fire2` with
+and without cosmic rays from 1e10 to 3e12 M☉.
 
 ## Install
 

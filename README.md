@@ -204,6 +204,53 @@ So start at z ≥ 10: the result is then fixed to 1% at 1e11 M☉ and above, and
 30% at 1e10 M☉. The `baseline` model behaves the same way (21% at 1e10 M☉ from
 z = 15).
 
+## Fitting
+
+`gas_regulator.fit` adjusts chosen parameters so that z = 0 observables of a set of
+halos match observed relations, by bounded least squares in log10 of the parameters.
+
+```python
+import numpy as np
+from gas_regulator import fit
+M = 10 ** np.arange(10.0, 12.6, 0.5)
+targets = [fit.smhm_target(M), fit.gamma_ray_target(M[2:])]
+free = {"fire_vB_scale": (0.2, 5), "fire_eta_M_scale": (0.1, 10), "eta_CR": (0.01, 0.5)}
+r = fit.fit(targets, free, {"model": "fire2", "enable_cosmic_rays": True, "f_CGM_init": 1.0})
+r.best, r.log10_sigma, r.correlation, r.per_target, r.at_bound
+```
+
+Built-in targets are the stellar-to-halo-mass relation of Behroozi+19 and the
+γ-ray luminosity against SFR of Ackermann+12 (L = 1.85e39 erg/s (SFR / 1.34 M☉/yr)^1.16).
+Any other relation, such as gas fractions or metallicities, is a `fit.Target` with
+observed values that you supply; none are built in. `fit.predict` returns the
+observables themselves (M★, f_gas, Z_ISM, SFR, L_γ, P_cr/P_th, M_BH, disc radius).
+
+Example fits (start z = 10, full CGM, full cooling tables, 0.2 dex on M★ and 0.3 dex
+on L_γ; six halos from 1e10 to 3e12 M☉):
+
+| fit | free parameters, best value | χ² before → after | worst point |
+|---|---|---|---|
+| `fire2`, M★ only | wind speed × 1.33, mass loading × 1.55 | 23.9 → 5.7 (6 points) | 3e12 M☉: M★ 2.6× too high |
+| `fire2` + cosmic rays, M★ and L_γ | × 1.05, × 1.63, `eta_CR` = 0.5 (upper bound) | 22.2 → 2.9 (10 points) | 3e12 M☉: M★ 1.8× too high |
+| the same with a black hole | × 0.81, × 1.98, `eta_CR` = 0.5 (upper bound), `f_BH` = 1.8e-4 | 21.3 → 2.0 (10 points) | L_γ at 3e12 M☉ 1.9× too low |
+
+Things to know before relying on these:
+
+- The two wind parameters are strongly anti-correlated (−0.85 to −0.95): stellar
+  masses alone fix one combination of them. Gas fractions and metallicities are what
+  would separate them.
+- `eta_CR` runs into its upper bound of 0.5, well above the usual 0.1. With the
+  in-galaxy losses as modelled, dwarfs are too γ-ray faint otherwise. Read this as a
+  shortcoming of the loss model, not as a measurement.
+- Uncertainties are a local Gaussian estimate from the Jacobian and ignore model
+  error. For a parameter on a bound (`at_bound`) they mean nothing.
+- The Jacobian is meant to be exact, by forward-mode differentiation through the
+  solver (`solve(..., forward_mode=True)`), but that returned non-finite values in
+  all three fits above, and they ran on the central-difference fallback
+  (`FitResult.jacobian` says which was used). Reverse-mode gradients of single
+  runs work in most cases but fail in some others. The cause is inside the
+  implicit solve and is not yet found.
+
 ## Install
 
 ```bash

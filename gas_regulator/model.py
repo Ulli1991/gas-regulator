@@ -89,7 +89,8 @@ def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
 
 
 def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hist, *,
-           model, use_nfw_ts, cooling, cooling_table, max_steps, tabulated):
+           model, use_nfw_ts, cooling, cooling_table, max_steps, tabulated,
+           forward_mode=False):
     s0 = initial_state(M_halo_init, z_start, theta)
     # energies are evolved in units of the initial specific virial energy times Msun,
     # so every non-zero component starts at >~ 1 and one atol serves them all
@@ -109,18 +110,21 @@ def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hi
         diffrax.ODETerm(vf), diffrax.Kvaerno5(), t0=t0, t1=t1, dt0=(t1 - t0) * 1e-3,
         y0=y0, args=(theta, M_halo_z0, e_unit, hist), saveat=diffrax.SaveAt(ts=ts),
         stepsize_controller=diffrax.PIDController(rtol=rtol, atol=atol, dtmax=dtmax),
-        max_steps=max_steps, throw=False)
+        max_steps=max_steps, throw=False,
+        adjoint=(diffrax.ForwardMode() if forward_mode
+                 else diffrax.RecursiveCheckpointAdjoint()))
     state = _unpack(sol.ys, model, e_unit)
     return state, diffrax.is_successful(sol.result), sol.stats["num_steps"]
 
 
 @cache
-def _compiled(model, use_nfw_ts, cooling, cooling_table, max_steps, batched, tabulated):
+def _compiled(model, use_nfw_ts, cooling, cooling_table, max_steps, batched, tabulated,
+              forward_mode=False):
     def fn(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hist):
         return _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax,
                       hist, model=model, use_nfw_ts=use_nfw_ts, cooling=cooling,
                       cooling_table=cooling_table, max_steps=max_steps,
-                      tabulated=tabulated)
+                      tabulated=tabulated, forward_mode=forward_mode)
     if batched:     # one time grid for the batch; rates and concentrations per halo
         fn = jax.vmap(fn, in_axes=(0, 0, None, None, None, None, None, None,
                                    (None, 0, 0)))
@@ -161,7 +165,7 @@ def _prepare(params, cooling_table=None):
 
 def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
           n_save=60, rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None,
-          max_steps=100_000, history=None):
+          max_steps=100_000, history=None, forward_mode=False):
     """Integrate one halo (or, for an array of M_halo_z0, a batch) from z_start to z_end.
 
     Parameters
@@ -180,6 +184,9 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
         (n_halo, n), and optionally ``c_NFW`` of the same shape. The run starts at
         its first redshift with its first mass; M_halo_z0, z_start and M_halo_init
         are then taken from it. See ``gas_regulator.histories``.
+    forward_mode : differentiate the solve in forward mode (``jax.jvp``,
+        ``jax.jacfwd``) instead of reverse mode (``jax.grad``, ``jax.jacrev``).
+        Cheaper when there are fewer parameters than outputs.
 
     Returns
     -------
@@ -210,7 +217,7 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
                                   M0.shape)
     dtmax = jnp.inf if max_step is None else max_step
     run = _compiled(model, use_ts, cooling, table, int(max_steps), M0.ndim == 1,
-                    history is not None)
+                    history is not None, bool(forward_mode))
     s, ok, nsteps = run(M0, M_init, z_start, save_z, theta, rtol, atol, dtmax, hist)
 
     M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)

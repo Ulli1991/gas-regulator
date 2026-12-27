@@ -444,7 +444,7 @@ pytest                  # full suite, several minutes
 ```
 
 `tests/test_golden.py` pins every exchange term and time derivative of all six
-models, with and without the optional physics, to 1e-12; a refactor must leave them
+models, with and without the optional physics, to 1e-9; a refactor must leave them
 unchanged. `tools/mutate_gate.py` breaks the model's right-hand side one line at a
 time and checks that the equation tests fail; CI requires at least 80% of the
 breaks to be caught:

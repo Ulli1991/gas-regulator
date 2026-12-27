@@ -4,7 +4,7 @@
 
 | Step | State |
 |---|---|
-| 0 golden fluxes | done (`tests/test_golden.py`, JSON, 1e-12) |
+| 0 golden fluxes | done (`tests/test_golden.py`, JSON; compared at 1e-9, because library versions differ at 1e-12) |
 | 1 dead code | done (the `jax_regulator` shim is gone) |
 | 2 docstrings, README, comments | done |
 | 3 `SolverError` message | done |

@@ -68,4 +68,6 @@ def test_fluxes_and_derivatives_match_the_golden_file(model, on, i):
     got = evaluate(model, on, i)
     assert set(stored) == set(got)
     for k, v in got.items():
-        assert abs(v - stored[k]) <= 1e-12 * abs(stored[k]), (k, v, stored[k])
+        # 1e-9: other library versions round differences of nearly equal terms
+        # differently at the 1e-12 level
+        assert abs(v - stored[k]) <= 1e-9 * abs(stored[k]), (k, v, stored[k])

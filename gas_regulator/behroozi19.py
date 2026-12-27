@@ -67,9 +67,3 @@ def shmr(M_halo, z):
     """Median M*/M_halo given halo mass [Msun] and redshift z."""
     return Mstar(M_halo, z) / jnp.asarray(M_halo, dtype=jnp.float64)
 
-
-if __name__ == "__main__":
-    # Sanity check vs the official tool's z=0 output at a few masses.
-    for lm in (10.5, 11.0, 12.0, 13.0):
-        print(f"log Mh={lm:5.2f}  log M*={float(log10_Mstar(lm, 0.0)):7.4f}  "
-              f"M*/Mh={float(shmr(10**lm, 0.0)):.4e}")

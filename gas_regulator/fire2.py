@@ -203,7 +203,7 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
     dM_wind = eta_M * dM_SFR
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
     esc = wind_escape_terms(
-        {**s, "E_CR": E_CR}, dM_wind - fount["dM_fount_in"],
+        (2.0 / 3.0) * (E_th + E_kin) + E_CR / 3.0, dM_wind - fount["dM_fount_in"],
         Z_ISM * dM_wind - fount["dMZ_fount_in"],
         fount["wind_energy_factor"] * dM_wind * v_B ** 2, rvir, theta)
     dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2 - esc["dE_wind_esc"]

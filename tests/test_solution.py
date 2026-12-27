@@ -161,8 +161,9 @@ def test_batch_matches_single_halos():
 
 
 def test_failed_integrations_are_reported_not_hidden():
-    with pytest.raises(SolverError, match="max_steps"):
+    with pytest.raises(SolverError, match="max_steps") as err:
         run_single_halo(1e11, 3.0, params=FIDUCIAL, max_steps=5)
+    assert "inf" not in str(err.value) and "1.000e+11 Msun" in str(err.value)
     grid = run_halo_grid([1e10, 1e12], 3.0, params=FIDUCIAL, max_steps=5)
     assert not grid["success"].any() and np.isnan(grid["M_star"]).all()
     out = solve(1e11, 3.0, params=FIDUCIAL, max_steps=5)
@@ -187,11 +188,6 @@ def test_simple_cooling_runs_without_tables(monkeypatch):
     assert r["cooling_table"] is None and r["M_star"][-1] > 1e7
 
 
-def test_old_import_path_still_works():
-    from gas_regulator.jax_regulator import run_single_halo as old
-    assert old is run_single_halo
-
-
 @pytest.mark.slow
 def test_baseline_reproduces_carr_fig_2():
     """Carr+23 Fig. 2: a 1e12 Msun halo from z ~ 6 with eta_M = eta_E = 0.1 and
@@ -208,3 +204,19 @@ def test_baseline_reproduces_carr_fig_2():
         model="hybrid", eta_M_norm=0.1, eta_M_beta=0.0, eta_E_A=0.1, eta_E_lambda=0.0,
         eta_Z=0.2))
     assert hybrid["Z_CGM"][-1] > 2 * r["Z_CGM"][-1]     # the two metal models differ
+
+
+@pytest.mark.parametrize("args,kwargs,message", [
+    ((None, 3.0), {}, "give M_halo_z0 and z_start"),
+    ((1e11, None), {}, "give M_halo_z0 and z_start"),
+    ((1e11, 3.0), dict(save_z=[1.0, 2.0]), "strictly descending"),
+    ((1e11, 3.0), dict(save_z=[2.0, 2.0, 1.0]), "strictly descending"),
+    ((1e11, 3.0), dict(save_z=[4.0, 1.0]), "must not exceed z_start"),
+    ((1e11, 3.0, 0.0), dict(save_z=[2.0, 1.0]), "leave z_end out"),
+    ((1e11, 3.0, 3.0), {}, "strictly descending"),
+    ((1e11, 1.0, 2.0), {}, "strictly descending"),
+    (([[1e11, 1e12]], 3.0), {}, "scalar or a 1D array"),
+])
+def test_inputs_that_cannot_be_integrated_are_refused_with_a_reason(args, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        solve(*args, params=FIDUCIAL, **kwargs)

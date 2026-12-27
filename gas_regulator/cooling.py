@@ -89,8 +89,7 @@ class WiersmaTable:
         self.lnH = jnp.asarray(np.log10(nH_bins))
         self.Lm = jnp.asarray(np.asarray(metals)[order])
         self.Lhhe = jnp.asarray(np.asarray(hhe)[order])
-        self.T_min, self.T_max = float(T_bins.min()), float(T_bins.max())
-        self.nH_min, self.nH_max = float(nH_bins.min()), float(nH_bins.max())
+        self.T_min, self.nH_min = float(T_bins.min()), float(nH_bins.min())
         self.redshift_dependent = len(files) > 1
 
     def _bilinear(self, table2d, iT, fT, iH, fH):

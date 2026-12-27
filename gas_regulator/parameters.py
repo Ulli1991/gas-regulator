@@ -149,32 +149,71 @@ STATIC_KEYS = ("model", "enable_turbulence", "use_nfw_timescales", "enable_cosmi
 THETA_KEYS = tuple(k for k in default_params if k not in STATIC_KEYS)
 
 
+MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2", "fire2cr")
+# parameters with a hard range: (lower, upper, lower included, upper included)
+RANGES = {"r0_fraction": (0.0, 1.0, False, False), "f_rec": (0.0, 1.0, True, False),
+          "kappa_CR_slope": (0.0, 2.0, True, False),
+          "fountain_energy_share": (0.0, 1.0, True, True),
+          "f_fountain": (0.0, 1.0, True, True), "wind_escape": (0.0, 1.0, True, True)}
+
+
+def select_model(params):
+    """Name of the model that the ``model`` entry and the two switches ask for.
+
+    ``model`` may be any of ``MODELS``. ``enable_turbulence`` and
+    ``enable_cosmic_rays`` extend it: hybrid -> turb -> turbcr and fire2 -> fire2cr
+    (cosmic rays bring the turbulent split with them). Without a ``model`` entry
+    the switches extend the hybrid model, and no switch means "baseline".
+    Combinations that would have to be ignored are errors.
+    """
+    full = {**default_params, **params}
+    name, turbulence, cosmic_rays = (full["model"], bool(full["enable_turbulence"]),
+                                     bool(full["enable_cosmic_rays"]))
+    if name not in MODELS:
+        raise ValueError(f"model must be one of {MODELS}, got {name!r}")
+    if name == "baseline" and (turbulence or cosmic_rays):
+        if "model" in params:
+            raise ValueError("model='baseline' is Carr+23 as published and takes no "
+                             "turbulence or cosmic rays; use model='hybrid' with them")
+        name = "hybrid"
+    if name.startswith("fire2"):
+        if turbulence:
+            raise ValueError("the fire2 model always has turbulence; "
+                             "enable_turbulence does not apply to it")
+        if full["use_nfw_timescales"]:
+            raise ValueError("the fire2 model always uses the NFW timescales")
+        return "fire2cr" if cosmic_rays or name == "fire2cr" else "fire2"
+    if cosmic_rays or name == "turbcr":
+        name = "turbcr"
+    elif turbulence or name == "turb":
+        name = "turb"
+    if full["use_nfw_timescales"] and name not in ("turb", "turbcr"):
+        raise ValueError("use_nfw_timescales needs a turbulent model "
+                         "(enable_turbulence or enable_cosmic_rays)")
+    return name
+
+
 def split_params(params=None):
     """Return (theta, model, use_nfw_ts, cooling, cooling_table).
 
     ``theta`` is a dict of float64 JAX scalars (entries may be tracers).
     Missing keys take their defaults; unknown keys are an error, so a misspelt
-    parameter cannot be silently ignored.
+    parameter cannot be silently ignored, and so are values outside ``RANGES``.
     """
     params = dict(params or {})
     unknown = sorted(set(params) - set(default_params))
     if unknown:
         raise KeyError(f"unknown parameter(s) {unknown}; "
                        f"valid keys are {sorted(default_params)}")
+    model = select_model(params)
+    for key, (lo, hi, with_lo, with_hi) in RANGES.items():
+        value = params.get(key)
+        if isinstance(value, (int, float)) and not (     # tracers are not checked
+                (lo <= value if with_lo else lo < value)
+                and (value <= hi if with_hi else value < hi)):
+            raise ValueError(f"{key} = {value} is outside its range "
+                             f"{'[' if with_lo else '('}{lo}, {hi}{']' if with_hi else ')'}")
     full = {**default_params, **params}
-    if full["model"] not in ("baseline", "hybrid", "fire2"):
-        raise ValueError("model must be 'baseline', 'hybrid' or 'fire2', "
-                         f"got {full['model']!r}")
-    if full["model"] == "fire2":
-        if full["use_nfw_timescales"]:
-            raise ValueError("the fire2 model always uses the NFW timescales")
-        model = "fire2cr" if full["enable_cosmic_rays"] else "fire2"
-    elif full["enable_cosmic_rays"]:
-        model = "turbcr"
-    elif full["enable_turbulence"]:
-        model = "turb"
-    else:
-        model = full["model"]
     if model.startswith("fire2"):
         full = {**default_params, **FIRE2_DEFAULTS, **params}
     elif model != "baseline":

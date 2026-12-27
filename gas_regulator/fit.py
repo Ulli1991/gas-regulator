@@ -44,7 +44,7 @@ from scipy.optimize import least_squares
 from . import behroozi19
 from .constants import KPC, M_SUN, OMEGA_L, OMEGA_M, YEAR
 from .model import _prepare, flux_function, solve
-from .parameters import default_params
+from .parameters import split_params
 
 MASS_KEYS = ("M_halo", "M_CGM", "M_ISM", "M_star", "M_Z_CGM", "M_Z_ISM", "M_fount",
              "M_Z_fount", "M_BH")
@@ -148,6 +148,10 @@ def predict(M_halo_z0, params=None, z_start=10.0, z=0.0, **solve_kwargs):
 
     Differentiable with respect to numeric entries of ``params``.
     """
+    clash = sorted({"history", "save_z", "M_halo_init"} & set(solve_kwargs))
+    if clash:
+        raise ValueError(f"predict does not take {clash}: it runs the accretion law "
+                         "from z_start and chooses the save points itself")
     theta, model, use_ts, cooling, table = _prepare(params)
     M = jnp.atleast_1d(jnp.asarray(M_halo_z0, dtype=jnp.float64))
     scalar = np.ndim(z) == 0
@@ -169,7 +173,7 @@ def predict(M_halo_z0, params=None, z_start=10.0, z=0.0, **solve_kwargs):
 
         f = jax.vmap(final_fluxes)(jnp.arange(M.shape[0]))
         sfr = f["dM_SFR"] / M_SUN * YEAR
-        L_gamma = f.get("L_gamma", 0.0 * sfr) + 0.0 * sfr
+        L_gamma = f["L_gamma"] + 0.0 * sfr
         M_star, M_ISM, M_h = out["M_star"][:, j], out["M_ISM"][:, j], out["M_halo"][:, j]
         # P V = (2/3) E_th in fire2's convention and E_th in the others'
         PV_th = ((2.0 / 3.0) if model.startswith("fire2") else 1.0) * out["E_th"][:, j]
@@ -412,7 +416,8 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
     names = tuple(free)
     if set(priors) - set(names):
         raise ValueError("priors can only be set on free parameters")
-    start = np.array([float({**default_params, **params}[n]) for n in names])
+    theta0 = split_params(params)[0]       # with the selected model's defaults
+    start = np.array([float(theta0[n]) for n in names])
     lo = np.array([free[n][0] for n in names], dtype=float)
     hi = np.array([free[n][1] for n in names], dtype=float)
     linear = tuple(linear)

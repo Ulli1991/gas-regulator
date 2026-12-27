@@ -401,3 +401,27 @@ def test_floors_keep_a_slightly_negative_state_physical():
     # cosmic rays cannot diffuse out of an empty (overshot) reservoir
     f, _ = evaluate("turbcr", z, {**s, "E_CR": -1e-3 * s["E_th"]}, s["M_halo"], theta_of())
     assert f["dE_CR_diff"] == 0.0
+
+
+@pytest.mark.parametrize("alpha", [1.5, 3.0, 1.4, 2.2])
+def test_profile_integrals_have_no_singular_slope(alpha):
+    """rho_0 and the cooling integral at the slopes where their closed forms are
+    0 / 0 (alpha = 3 and alpha = 3/2), against direct quadrature."""
+    theta = {**split_params({"cooling": "simple"})[0], "alpha": jnp.asarray(alpha)}
+    M, R, T = 3e9 * M_SUN, 3e23, 4e5
+    r0 = 0.1 * R
+    rho0 = float(P.rho_0(M, R, theta))
+    mass = quad(lambda r: 4 * np.pi * r ** 2 * rho0 * (r / r0) ** -alpha, r0, R)[0]
+    assert rel(mass, M) < 1e-8
+    lam = float(P.simple_cooling(T, theta))
+    want = quad(lambda r: 4 * np.pi * r ** 2 * (rho0 * (r / r0) ** -alpha / MU_H) ** 2 * lam,
+                r0, R)[0]
+    got = float(P.cooling_rate(rho0, R, T, 0.0, 0.0, theta, "simple"))
+    assert rel(got, want) < 1e-8
+    grad = jax.grad(lambda a: P.cooling_rate(P.rho_0(M, R, {**theta, "alpha": a}), R, T, 0.0,
+                                             0.0, {**theta, "alpha": a}, "simple"))(
+        jnp.asarray(alpha))
+    h = 1e-5
+    fd = [float(P.cooling_rate(P.rho_0(M, R, {**theta, "alpha": a}), R, T, 0.0, 0.0,
+                               {**theta, "alpha": a}, "simple")) for a in (alpha - h, alpha + h)]
+    assert rel(float(grad), (fd[1] - fd[0]) / (2 * h)) < 1e-4

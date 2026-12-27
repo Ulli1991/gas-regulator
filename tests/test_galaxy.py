@@ -3,11 +3,10 @@ from the angular momentum of the ISM, winds that leave the halo without heating
 the CGM, and a central black hole fed by the cooling flow."""
 import numpy as np
 import pytest
-from conftest import M_SUN, PC, G, random_state, rel, restrict, theta_of, virial
+from conftest import K_B, M_P, M_SUN, MU, PC, G, random_state, rel, restrict, theta_of, virial
 
 from gas_regulator import fire2, physics, run_single_halo
 from gas_regulator.parameters import split_params
-from gas_regulator.physics import MODELS
 
 RNG = np.random.default_rng(47)
 KPC = 1e3 * PC
@@ -19,6 +18,7 @@ FLAGS = {"baseline": {"model": "baseline"}, "hybrid": {"model": "hybrid"},
          "fire2cr": {"model": "fire2", "enable_cosmic_rays": True}}
 ON = dict(wind_escape=0.8, wind_escape_slope=3.0, f_BH=2e-3, M_halo_BH=3e11 * M_SUN,
           BH_switch_slope=1.5, eps_r=0.08, eps_AGN=4e-3, f_CR_AGN=0.25, eta_Z=0.3)
+MODELS = tuple(FLAGS)
 
 
 def evaluate(model, z, s, **params):
@@ -92,7 +92,8 @@ def test_initial_disc_carries_the_halo_spin():
 @pytest.mark.parametrize("model", MODELS)
 def test_wind_escape_follows_the_termination_shock(model):
     """r_ts^2 = pdot / (4 pi P_CGM) with pdot = sqrt(2 Mdot Edot) of the wind that
-    would reach the CGM and P_CGM V = (2/3)(E_th + E_kin) + E_CR / 3. The share
+    would reach the CGM and P_CGM = n k T_CGM + ((2/3) E_kin + E_CR / 3) / V, with
+    the gas temperature the model itself reports. The share
     w x^n / (1 + x^n), x = r_ts / r_vir, leaves with its mass, metals and energy."""
     seen = []
     for z, s in draws(model, 8):
@@ -101,7 +102,9 @@ def test_wind_escape_follows_the_termination_shock(model):
         R = f["r_vir"]
         dM = off["dM_wind"]
         dE = off["dE_wind_th"] + off["dE_wind_kin"]
-        P = ((2 / 3) * (s["E_th"] + s["E_kin"]) + s["E_CR"] / 3) / (4 / 3 * np.pi * R ** 3)
+        V = 4 / 3 * np.pi * R ** 3
+        mu = 0.59 * M_P if model.startswith("fire2") else MU
+        P = (s["M_CGM"] / mu * K_B * f["T_CGM"] + (2 / 3) * s["E_kin"] + s["E_CR"] / 3) / V
         r_ts = np.sqrt(np.sqrt(2 * dM * dE) / (4 * np.pi * P))
         assert rel(f["r_ts"], r_ts) < 1e-9
         x = r_ts / R
@@ -125,7 +128,7 @@ def test_wind_escape_limits():
     PV = (2 / 3) * (s["E_th"] + s["E_kin"]) + s["E_CR"] / 3
     for x, want in ((0.05, 0.0), (1.0, 0.35), (30.0, 0.7)):
         pdot = x ** 2 * 3 * PV / R
-        esc = physics.wind_escape_terms(s, pdot, 0.0, 0.5 * pdot, R, theta)
+        esc = physics.wind_escape_terms(PV, pdot, 0.0, 0.5 * pdot, R, theta)
         assert abs(float(esc["f_wind_escape"]) - want) < 1e-4
         assert rel(float(esc["r_ts"]), x * R) < 1e-9
 

@@ -101,6 +101,18 @@ def test_fit_rejects_bad_bounds():
         fit.fit(t, {"fire_vB_scale": (0.0, 5.0)}, {"model": "fire2"})
 
 
+def test_fit_starts_from_the_defaults_of_the_selected_model():
+    """f_b is 0.158 in the fire2 model and 0.16 elsewhere: bounds that hold only the
+    latter are refused for a fire2 fit before anything is integrated."""
+    target = [fit.smhm_target([1e11])]
+    with pytest.raises(ValueError, match="strictly contain the start"):
+        fit.fit(target, {"f_b": (0.159, 0.2)}, {"model": "fire2"})
+    with pytest.raises(ValueError, match="strictly contain the start"):
+        fit.fit(target, {"f_b": (0.1, 0.159)}, {"model": "hybrid"})
+    with pytest.raises(ValueError, match="does not take"):
+        fit.predict([1e11], {}, 3.0, save_z=[1.0])
+
+
 @pytest.mark.slow
 def test_predict_matches_a_single_run_and_its_definitions():
     M = np.array([1e11, 1e12])

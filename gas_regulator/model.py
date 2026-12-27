@@ -18,8 +18,6 @@ from .cosmology import age_of_z, hubble, z_of_t
 from .parameters import split_params
 from .physics import (
     ENERGY_KEYS,
-    EXTRA_KEYS,
-    FOUNTAIN_KEYS,
     J_UNIT,
     STATE_KEYS,
     T_vir,
@@ -62,7 +60,7 @@ def _units(model, e_unit):
 def _unpack(y, model, e_unit):
     units = _units(model, e_unit)
     s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS, *EXTRA_KEYS):
+    for k in (*ENERGY_KEYS, "M_Z_ISM"):
         s.setdefault(k, jnp.zeros_like(s["M_halo"]))
     return s
 
@@ -170,7 +168,42 @@ def _prepare(params, cooling_table=None):
     return theta, model, use_ts, cooling, table
 
 
-def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
+def _concrete(x):
+    """x as a NumPy array, or None if it is being traced (then it is not checked)."""
+    return None if isinstance(x, jax.core.Tracer) else np.asarray(x, dtype=float)
+
+
+def _check_inputs(M_halo_z0, z_start, z_end, save_z, history):
+    """Reject inputs that would fail later with an obscure message; return z_end."""
+    if history is None and (M_halo_z0 is None or z_start is None):
+        raise ValueError("give M_halo_z0 and z_start, or a tabulated history")
+    M, z0 = _concrete(0.0 if M_halo_z0 is None else M_halo_z0), _concrete(
+        0.0 if z_start is None else z_start)
+    if M is not None and M.ndim > 1:
+        raise ValueError("M_halo_z0 must be a scalar or a 1D array")
+    if save_z is None:
+        z_end = 0.0 if z_end is None else z_end
+        zs = None if z0 is None or _concrete(z_end) is None or history is not None \
+            else np.array([z0, _concrete(z_end)])
+    else:
+        zs = _concrete(save_z)
+        if zs is not None:
+            if z_end is not None and _concrete(z_end) is not None \
+                    and abs(zs[-1] - _concrete(z_end)) > 1e-12:
+                raise ValueError(f"save_z ends at z = {zs[-1]} but z_end = {z_end}; "
+                                 "leave z_end out when giving save_z")
+            z_end = zs[-1]
+            if history is None and z0 is not None and zs[0] > z0:
+                raise ValueError("save_z must not exceed z_start")
+        elif z_end is None:
+            z_end = save_z[-1]
+    if zs is not None and (zs.ndim != 1 or np.any(np.diff(zs) >= 0)):
+        raise ValueError("redshifts must be strictly descending "
+                         "(z_start > z_end; save_z from early to late)")
+    return z_end
+
+
+def solve(M_halo_z0=None, z_start=None, z_end=None, params=None, *, save_z=None,
           n_save=60, rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None,
           max_steps=100_000, history=None, forward_mode=False):
     """Integrate one halo (or, for an array of M_halo_z0, a batch) from z_start to z_end.
@@ -178,10 +211,11 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
     Parameters
     ----------
     M_halo_z0 : halo mass at z = 0 [Msun]; scalar or 1D array.
-    z_start, z_end : initial and final redshift.
+    z_start, z_end : initial and final redshift (z_end: 0, or the last of save_z).
     params : dict overriding entries of ``default_params``.
-    save_z : redshifts at which to return the state (descending, ending at the
-        final redshift); default ``n_save`` points linear in z.
+    save_z : redshifts at which to return the state (strictly descending, none
+        above z_start; the run ends at the last); default ``n_save`` points linear
+        in z between z_start and z_end.
     rtol, atol : tolerances on the scaled state (masses in Msun, energies in
         units of the initial virial specific energy times Msun).
     max_step : largest time step [s].
@@ -204,6 +238,7 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
     valid) and ``num_steps``.
     """
     theta, model, use_ts, cooling, table = _prepare(params)
+    z_end = _check_inputs(M_halo_z0, z_start, z_end, save_z, history)
     if history is not None:
         z_start, M0, M_init, hist = _history_arrays(history, theta)
         if abs(float(history["z"][-1]) - z_end) > 1e-12:
@@ -215,7 +250,7 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
         save_z = jnp.linspace(z_start, z_end, n_save)
     save_z = jnp.asarray(save_z, dtype=jnp.float64)
     if history is not None:
-        pass
+        pass        # M_init comes from the table
     elif M_halo_init is None:
         M_init = halo_mass_at(M0, z_start, theta) if M0.ndim == 0 else \
             jax.vmap(halo_mass_at, in_axes=(0, None, None))(M0, z_start, theta)
@@ -270,8 +305,9 @@ def run_single_halo(M_halo_z0=None, z_start=None, z_end=0.0, params=None, n_save
                 max_step=max_step, M_halo_init=M_halo_init, max_steps=max_steps,
                 history=history)
     if not bool(out["success"]):
+        M0 = history["M_halo"][-1] if history is not None else M_halo_z0
         raise SolverError(
-            f"integration to M_halo = {float(out['M_halo'][-1]):.3e} Msun from "
+            f"integration of the M_halo(z = 0) = {float(M0):.3e} Msun halo from "
             f"z = {float(out['redshift'][0])} "
             f"stopped after {int(out['num_steps'])} steps (max_steps = {max_steps})")
     return _to_numpy(out, model, params, table)

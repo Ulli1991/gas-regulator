@@ -41,7 +41,6 @@ from .constants import C_LIGHT, GYR, K_B, KPC, M_P, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2", "fire2cr")
 FOUNTAIN_KEYS = ("M_fount", "M_Z_fount")
 STATE_KEYS = {
     "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
@@ -94,12 +93,20 @@ def nfw_vmax(M_halo, rvir, c_NFW):
 
 
 # ---------------------------------------------------------------- CGM
+def power_integral(x, p):
+    """(x^p - 1) / p, the integral of t^(p - 1) from 1 to x. Near p = 0, where it
+    tends to ln x, its series is used, so value and gradient are finite there."""
+    lnx = jnp.log(x)
+    u = p * lnx
+    small = jnp.abs(u) < 1e-4
+    u_safe = jnp.where(small, 1.0, u)
+    return lnx * jnp.where(small, 1.0 + u / 2.0 + u ** 2 / 6.0, jnp.expm1(u_safe) / u_safe)
+
+
 def rho_0(M_CGM, rvir, theta):
     """Normalisation of rho(r) = rho_0 (r / r_0)^-alpha holding M_CGM in [r_0, r_vir]."""
-    alpha = theta["alpha"]
     r0 = theta["r0_fraction"] * rvir
-    x = rvir / r0
-    return M_CGM * (3.0 - alpha) / (4.0 * jnp.pi * r0 ** 3 * (x ** (3.0 - alpha) - 1.0))
+    return M_CGM / (4.0 * jnp.pi * r0 ** 3 * power_integral(rvir / r0, 3.0 - theta["alpha"]))
 
 
 def cooling_rate(rho0, rvir, T, Z, z, theta, cooling, cooling_table=None):
@@ -114,7 +121,7 @@ def cooling_rate(rho0, rvir, T, Z, z, theta, cooling, cooling_table=None):
         lam = simple_cooling(T, theta)
     else:
         lam = get_table(cooling_table).cooling(T, nH_char, Z, z)
-    profile = (x ** (3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha)
+    profile = power_integral(x, 3.0 - 2.0 * alpha)
     dE = 4.0 * jnp.pi * rho0 ** 2 * r0 ** 3 * (lam / MU_H ** 2) * profile
     return jnp.maximum(dE, 0.0)
 
@@ -201,10 +208,7 @@ def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
     d = theta["kappa_CR_slope"]
     p = 1.0 + d
     kappa_vir = theta["kappa_CR"] * (rvir / theta["kappa_CR_radius"]) ** d
-    # g = (1 - x0^(2 - p)) / (2 - p), with its limit ln(1 / x0) at p = 2
-    q = 2.0 - p
-    q_safe = jnp.where(jnp.abs(q) < 1e-6, 1.0, q)
-    g = jnp.where(jnp.abs(q) < 1e-6, -jnp.log(x0), -jnp.expm1(q_safe * jnp.log(x0)) / q_safe)
+    g = -power_integral(x0, 2.0 - p)       # (1 - x0^(2 - p)) / (2 - p)
     return dict(
         dE_CR_diff=(1.0 + d) * (2.0 - d) * kappa_vir * E / rvir ** 2,
         dE_CR_stream=(4.0 / 3.0) * (3.0 - p) * v_st * E / rvir,
@@ -273,12 +277,14 @@ def disc_terms(s, M_halo, rvir, dM_to_ISM, dM_from_ISM, theta):
 
 
 # ---------------------------------------------------------------- wind escape
-def wind_escape_terms(s, dM_wind, dMZ_wind, dE_wind, rvir, theta):
+def wind_escape_terms(PV, dM_wind, dMZ_wind, dE_wind, rvir, theta):
     """The part of the wind that leaves the halo without heating the CGM.
 
     A wind of momentum flux pdot = sqrt(2 Mdot_wind Edot_wind) is stopped where its
-    ram pressure equals the CGM pressure, r_ts^2 = pdot / (4 pi P_CGM), with
-    P_CGM V = (2/3) (E_th + E_kin) + E_CR / 3. For x = r_ts / r_vir > 1 there is no
+    ram pressure equals the CGM pressure, r_ts^2 = pdot / (4 pi P_CGM). ``PV`` is
+    that pressure times the halo volume: P_th V + (2/3) E_kin + E_CR / 3, where
+    P_th V is E_th in the models that define E_th = M k T / mu and (2/3) E_th in
+    the fire2 models. For x = r_ts / r_vir > 1 there is no
     shock inside the halo. The escaping share is
     ``wind_escape`` x^n / (1 + x^n), n = ``wind_escape_slope``; it takes its mass,
     metals and energy with it. dM_wind, dMZ_wind and dE_wind are the rates that
@@ -286,7 +292,6 @@ def wind_escape_terms(s, dM_wind, dMZ_wind, dE_wind, rvir, theta):
     r_vir is not modelled.
     """
     pdot = jnp.sqrt(2.0 * dM_wind * dE_wind + 1e-300)
-    PV = (2.0 / 3.0) * (s["E_th"] + s["E_kin"]) + s["E_CR"] / 3.0
     x2 = pdot * rvir / (3.0 * PV)                  # (r_ts / r_vir)^2
     xn = x2 ** (0.5 * theta["wind_escape_slope"])
     share = theta["wind_escape"] * xn / (1.0 + xn)
@@ -401,7 +406,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
     dMZ_yield_CGM = theta["eta_Z"] * theta["y_SN"] * dM_SFR
     esc = wind_escape_terms(
-        s, dM_wind - fount["dM_fount_in"],
+        E_th + (2.0 / 3.0) * E_kin + E_CR / 3.0, dM_wind - fount["dM_fount_in"],
         Z_ISM * dM_wind - fount["dMZ_fount_in"] + dMZ_yield_CGM,
         fount["wind_energy_factor"] * eta_E * dE_SN, rvir, theta)
     dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN - esc["dE_wind_esc"]
@@ -465,7 +470,7 @@ def derivatives(f, theta, model="hybrid"):
                  - f["dMZ_fount_in"] - f["dMZ_wind_esc"] - f["dMZ_out"]),
         M_Z_ISM=((f["dMZ_cool"] - f["dMZ_BH_acc"] + f["dMZ_yield_ISM"] - f["dMZ_locked"]
                   - f["dMZ_wind"] + f["dMZ_fount_ret"])
-                 if ism_metals else 0.0 * f["dMZ_cool"]),
+                 if ism_metals else 0.0),
         M_fount=f["dM_fount_in"] - f["dM_fount_ret"],
         M_Z_fount=f["dMZ_fount_in"] - f["dMZ_fount_ret"],
         M_BH=f["dM_BH"],

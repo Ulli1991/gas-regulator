@@ -13,8 +13,12 @@ def limit_threads_from_env():
         os.environ.setdefault(var, "1")
     os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false")
     try:
+        n = int(cap)
+    except ValueError:
+        raise ValueError(f"JAX_REGULATOR_MAX_CORES must be an integer, got {cap!r}") from None
+    try:
         avail = sorted(os.sched_getaffinity(0))
-        if len(avail) > int(cap):
-            os.sched_setaffinity(0, set(avail[:int(cap)]))
+        if len(avail) > n:
+            os.sched_setaffinity(0, set(avail[:n]))
     except (AttributeError, OSError):
         pass

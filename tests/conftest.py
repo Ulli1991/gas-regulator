@@ -79,6 +79,10 @@ def random_state(rng, hot=None):
              M_Z_CGM=M_CGM * 0.0134 * 10 ** rng.uniform(-2, 0.3),
              M_Z_ISM=M_ISM * 0.0134 * 10 ** rng.uniform(-2, 0.5))
     s["M_fount"] = s["M_Z_fount"] = 0.0      # see with_fountain
+    s["M_BH"] = 0.0
+    # ISM angular momentum: that of a disc with 0.3 to 3 times the halo's specific j
+    r, _ = virial(M_halo, z)
+    s["J_ISM"] = M_ISM * np.sqrt(2 * G * M_halo * r) * 0.035 * 10 ** rng.uniform(-0.5, 0.5)
     return z, s
 
 
@@ -99,7 +103,7 @@ def restrict(s, model):
     if model in ("baseline", "hybrid"):
         s["E_th"] += s["E_kin"] + s["E_CR"]
         s["E_kin"] = s["E_CR"] = 0.0
-    elif model in ("turb", "fire2"):
+    elif model in ("turb", "fire2"):      # 'turbcr' and 'fire2cr' keep all three
         s["E_th"] += s["E_CR"]
         s["E_CR"] = 0.0
     return s

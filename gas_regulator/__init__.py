@@ -15,7 +15,15 @@ import jax  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
 
-from . import behroozi19, constants, cooling, cosmology, physics  # noqa: E402
+from . import (  # noqa: E402
+    behroozi19,
+    constants,
+    cooling,
+    cosmology,
+    fit,
+    histories,
+    physics,
+)
 from .model import (  # noqa: E402
     SolverError,
     halo_mass_at,
@@ -27,5 +35,5 @@ from .parameters import default_params  # noqa: E402
 
 __version__ = "0.3.0"
 __all__ = ["SolverError", "behroozi19", "constants", "cooling", "cosmology",
-           "default_params", "halo_mass_at", "physics", "run_halo_grid",
+           "default_params", "fit", "halo_mass_at", "histories", "physics", "run_halo_grid",
            "run_single_halo", "solve"]

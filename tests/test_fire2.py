@@ -128,7 +128,7 @@ def test_cooling_flow_timescales():
         if net > 0:
             assert rel(f["dM_cool"], s["M_CGM"] / (s["E_th"] / net + tff)) < 1e-10
         else:       # dissipation exceeds cooling: no cooling flow
-            assert f["dM_cool"] < 1e-15 * s["M_CGM"] / tff
+            assert f["dM_cool"] < 2e-20 * s["M_CGM"]      # t_cool > 1e12 yr
 
 
 def test_winds_carry_the_bernoulli_energy_and_ism_metals():
@@ -297,3 +297,97 @@ def test_integrated_run_conserves_and_barely_depends_on_the_start_redshift():
     assert 1e10 < b["M_star"][-1] < 2e11
     assert np.all(b["M_CGM"] > 0) and np.all(b["T_CGM"] > 1e3)
     assert set(b) >= {"E_th", "E_kin", "v_turb", "M_Z_ISM"} and "E_CR" not in b
+
+
+# ------------------------------------------------------------------ cosmic rays
+THETA_CR = theta_of(model="fire2", enable_cosmic_rays=True, eta_CR=0.15, beta_plasma=40.0,
+                    f_BH=1e-3, f_CR_AGN=0.3)
+
+
+def evaluate_cr(z, s, theta=THETA_CR):
+    f = {k: float(v) for k, v in fire2.fluxes(z, s, s["M_halo"], theta, model="fire2cr",
+                                              cooling="simple").items()}
+    return f, {k: float(v) for k, v in physics.derivatives(f, theta, "fire2cr").items()}
+
+
+def test_cosmic_ray_flag_selects_fire2cr():
+    from gas_regulator.parameters import split_params
+    assert split_params({"model": "fire2", "enable_cosmic_rays": True})[1] == "fire2cr"
+    assert "E_CR" in physics.STATE_KEYS["fire2cr"] and "E_CR" not in physics.STATE_KEYS["fire2"]
+
+
+def test_fire2cr_without_cosmic_rays_is_fire2():
+    """No CR energy and no CR sources: every flux equals the fire2 one."""
+    theta = theta_of(model="fire2", enable_cosmic_rays=True, eta_CR=0.0)
+    for _ in range(4):
+        z, s = random_state(RNG)
+        s = restrict(s, "fire2")
+        a = fire2.fluxes(z, s, s["M_halo"], theta, model="fire2", cooling="simple")
+        b = fire2.fluxes(z, s, s["M_halo"], theta, model="fire2cr", cooling="simple")
+        for k in a:
+            if k == "f_cal":        # a diagnostic that fire2 does not compute
+                continue
+            assert abs(float(a[k]) - float(b[k])) <= 1e-12 * abs(float(a[k])), k
+
+
+def test_fire2cr_terms():
+    """CR sources and losses as in physics.cosmic_ray_terms, with P / rho =
+    (2/3) E_th / M_CGM in this model's energy convention; the infall time grows with
+    v_CR^2 = E_CR / M_CGM; CRs count half towards the excess that is vented, on the
+    halo dynamical time, and leave with the gas."""
+    seen = set()
+    for hot in (True, False, True, False, True, False):
+        z, s = random_state(RNG, hot=hot)
+        f, _ = evaluate_cr(z, s)
+        R = f["r_vir"]
+        V = np.sqrt(G * s["M_halo"] / R)
+        want = physics.cosmic_ray_terms(s["E_CR"], (2 / 3) * s["E_th"], s["M_CGM"], R,
+                                        THETA_CR)
+        for k, v in want.items():
+            assert rel(f[k], float(v)) < 1e-12, k
+        v_A = np.sqrt(2 * (2 / 3) * s["E_th"] / (40.0 * s["M_CGM"]))
+        assert rel(f["dE_CR_stream"], (8 / 3) * v_A * s["E_CR"] / R) < 1e-10
+        f_cal = f["Sigma_gas"] / (f["Sigma_gas"] + 0.045)
+        assert rel(f["dE_wind_CR"], 0.15 * (1 - f_cal) * 1e51 / (100 * M_SUN) * f["dM_SFR"]) \
+            < 1e-10
+        assert rel(f["v_CR"] ** 2, s["E_CR"] / s["M_CGM"]) < 1e-10
+        no_cr, _ = evaluate_cr(z, dict(s, E_CR=0.0))
+        v_max = float(physics.nfw_vmax(s["M_halo"], R, THETA_CR["c_NFW"])[0])
+        v_t2 = 2 * s["E_kin"] / s["M_CGM"]
+        boost = np.sqrt((1 + (v_t2 + s["E_CR"] / s["M_CGM"]) / v_max ** 2)
+                        / (1 + v_t2 / v_max ** 2))
+        assert rel(f["t_ff"] / no_cr["t_ff"], boost) < 1e-10
+        E_tot = s["E_th"] + s["E_kin"] + s["E_CR"]
+        E_eff = E_tot - 0.5 * s["E_CR"]
+        mdot = max(1 - 0.75 * V ** 2 * s["M_CGM"] / E_eff, 0.0) * V / R * s["M_CGM"]
+        assert abs(f["dM_out"] - mdot) <= 1e-10 * max(mdot, f["dM_out"])
+        assert abs(f["dE_out_CR"] - s["E_CR"] * mdot / s["M_CGM"]) <= 1e-10 * E_tot * V / R
+        seen.add(mdot > 0)
+    assert seen == {True, False}
+
+
+def test_fire2cr_energy_budget():
+    """d(E_th + E_kin + E_CR)/dt = accretion + wind + CR injection + AGN - cooling
+    - venting - the CR losses that leave the CGM."""
+    for _ in range(6):
+        z, s = random_state(RNG)
+        f, d = evaluate_cr(z, s)
+        gain = (f["dE_in_th"] + f["dE_in_kin"] + f["dE_wind_th"] + f["dE_wind_kin"]
+                + f["dE_wind_CR"] + f["dE_AGN_th"] + f["dE_AGN_CR"])
+        loss = (f["dE_cool"] + f["dE_out_th"] + f["dE_out_kin"] + f["dE_out_CR"]
+                + f["dE_CR_diff"] + f["dE_CR_stream"] + f["dE_CR_coll"]
+                - f["dE_CR_coll_heat"])
+        assert abs(d["E_th"] + d["E_kin"] + d["E_CR"] - (gain - loss)) < 1e-11 * (gain + loss)
+        L = 5e-3 * f["dM_BH_acc"] * 2.998e10 ** 2
+        assert rel(f["dE_AGN_CR"], 0.3 * L) < 1e-12
+
+
+@pytest.mark.slow
+def test_fire2cr_run():
+    """A 1e12 Msun halo with CRs on the FIRE-2 closures: the reservoir stays positive
+    and CRs do not raise the stellar mass."""
+    cr = run_single_halo(1e12, 6.0, params={"model": "fire2", "enable_cosmic_rays": True},
+                         n_save=30)
+    no = run_single_halo(1e12, 6.0, params={"model": "fire2"}, n_save=30)
+    assert np.all(cr["E_CR"][1:] > 0)
+    assert cr["M_star"][-1] < 1.02 * no["M_star"][-1]

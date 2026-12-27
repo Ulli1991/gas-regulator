@@ -12,6 +12,7 @@ M_P = 1.673e-24         # g
 M_SUN = 1.989e33        # g
 PARSEC = 3.086e18       # cm
 KPC = 1e3 * PARSEC      # cm
+C_LIGHT = 2.998e10      # cm / s
 YEAR = 3.154e7          # s
 GYR = 1e9 * YEAR        # s
 

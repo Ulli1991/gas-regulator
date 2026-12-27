@@ -13,6 +13,7 @@ dependencies = [
     "jax",
     "diffrax",
     "h5py",
+    "scipy",
 ]
 
 [project.optional-dependencies]

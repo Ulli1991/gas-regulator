@@ -38,12 +38,18 @@ from .constants import GYR, H0_KMS_MPC, K_B, M_P, M_SUN, OMEGA_M, Z_SUN, G
 from .cooling import get_table, simple_cooling
 from .cosmology import age_of_z
 from .physics import (
+    GAMMA_SHARE,
     NO_COSMIC_RAYS,
+    agn_terms,
+    calorimetric_fraction,
+    cosmic_ray_terms,
+    disc_terms,
     fountain_terms,
     halo_accretion,
     nfw_vmax,
     r_vir,
     specific_velocity,
+    wind_escape_terms,
 )
 
 MU_P23 = 0.59 * M_P
@@ -157,11 +163,18 @@ def cooling_rate(n0, T0, Z, z, rvir, alpha_n, r0_fraction, theta, cooling, cooli
 
 def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_prev,
             f_uv, f_th_acc, f_th_wind, R_turb, theta, cooling="wiersma",
-            cooling_table=None):
+            cooling_table=None, cosmic_rays=False):
     """Every exchange term of Pandya+23 Eq. 1 for the state ``s`` and explicit halo
-    properties and parameters. Returns the same keys as ``physics.fluxes``."""
+    properties and parameters. Returns the same keys as ``physics.fluxes``.
+
+    With ``cosmic_rays`` (the 'fire2cr' model) the CGM also holds a cosmic-ray energy
+    E_CR, with the sources and losses of ``physics.cosmic_ray_terms``. It slows the
+    cooling flow through its pressure, counts half towards over-pressurisation and is
+    vented with the gas. This part is not in Pandya+23.
+    """
     M_CGM, M_ISM = s["M_CGM"], s["M_ISM"]
     E_th, E_kin = s["E_th"], s["E_kin"]
+    E_CR = s["E_CR"] if cosmic_rays else 0.0 * E_th
     alpha_n, r0f = -theta["alpha"], theta["r0_fraction"]
     v_vir = jnp.sqrt(G * M_halo / rvir)
     e_vir = 0.75 * v_vir ** 2                   # (3/2) k T_vir / (mu m_p)
@@ -180,7 +193,8 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
 
     # cooling flow on t_cool,eff + t_ff,eff; none while dissipation exceeds cooling
     v_max, r_max = nfw_vmax(M_halo, rvir, c_NFW)
-    tff = (r_max / v_max) * jnp.sqrt(1.0 + v_turb ** 2 / v_max ** 2)
+    v_CR = specific_velocity(0.5 * E_CR, M_CGM)      # P_cr = E_CR / (3 V)
+    tff = (r_max / v_max) * jnp.sqrt(1.0 + (v_turb ** 2 + v_CR ** 2) / v_max ** 2)
     t_cool = E_th / jnp.maximum(dE_cool - dE_diss, E_th * 1e-20)
     dM_cool = M_CGM / (t_cool + tff)
 
@@ -188,53 +202,77 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
     dM_SFR = M_ISM / t_dep
     dM_wind = eta_M * dM_SFR
     fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
-    dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2
+    esc = wind_escape_terms(
+        {**s, "E_CR": E_CR}, dM_wind - fount["dM_fount_in"],
+        Z_ISM * dM_wind - fount["dMZ_fount_in"],
+        fount["wind_energy_factor"] * dM_wind * v_B ** 2, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * dM_wind * v_B ** 2 - esc["dE_wind_esc"]
+    agn = agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays)
+    disc = disc_terms(s, M_halo, rvir, dM_cool - agn["dM_BH_acc"],
+                      (1.0 - theta["f_rec"]) * dM_SFR + dM_wind - fount["dM_fount_ret"],
+                      theta)
 
-    # venting of an over-pressurised CGM on the halo dynamical time
-    E_total = E_th + E_kin
-    dE_out = jnp.maximum(E_total - e_vir * M_CGM, 0.0) * v_vir / rvir
+    # venting of an over-pressurised CGM on the halo dynamical time. CRs count half
+    # towards the excess (virial theorem) and leave with the gas.
+    E_total = E_th + E_kin + E_CR
+    E_eff = E_total - 0.5 * E_CR
+    dE_out = jnp.maximum(E_eff - e_vir * M_CGM, 0.0) * v_vir / rvir * (E_total / E_eff)
     dM_out = dE_out * M_CGM / E_total
-    f_th = E_th / E_total
+    f_th, f_kin = E_th / E_total, E_kin / E_total
 
     zero = 0.0 * dM_in
+    if cosmic_rays:
+        # P / rho = (2/3) E_th / M here, where physics.py has E_th / M
+        cr = cosmic_ray_terms(E_CR, (2.0 / 3.0) * E_th, M_CGM, rvir, theta)
+        f_cal = calorimetric_fraction(disc["Sigma_gas"], theta)
+        dE_SN = theta["E_SN_per_mass"] * dM_SFR
+        dE_wind_CR = theta["eta_CR"] * (1.0 - f_cal) * dE_SN
+        L_gamma = GAMMA_SHARE * f_cal * theta["eta_CR"] * dE_SN
+    else:
+        cr, f_cal, dE_wind_CR, L_gamma = dict.fromkeys(NO_COSMIC_RAYS, zero), zero, zero, zero
     return dict(
         # diagnostics
         r_vir=rvir, T_vir=(2.0 / 3.0) * (MU_P23 / K_B) * e_vir, T_CGM=T0, n_0=n0,
         Z_CGM=Z_CGM, Z_ISM=Z_ISM, eta_M=eta_M,
         eta_E=eta_M * v_B ** 2 / theta["E_SN_per_mass"], f_prevent=f_prev * f_uv,
-        t_cool=t_cool, t_ff=tff, v_turb=v_turb, v_CR=zero, R_turb=R_turb,
+        t_cool=t_cool, t_ff=tff, v_turb=v_turb, v_CR=v_CR, R_turb=R_turb,
+        f_cal=f_cal, L_gamma=L_gamma,
         # mass
         dM_halo=dM_gross, dM_in=dM_in, dM_cool=dM_cool, dM_SFR=dM_SFR,
         dM_wind=dM_wind, dM_out=dM_out,
         # energy
         dE_in_th=f_th_acc * dE_in, dE_in_kin=(1.0 - f_th_acc) * dE_in,
         dE_wind_th=f_th_wind * dE_wind, dE_wind_kin=(1.0 - f_th_wind) * dE_wind,
-        dE_wind_CR=zero, dE_cool=dE_cool, dE_diss=dE_diss,
-        **dict.fromkeys(NO_COSMIC_RAYS, zero),
-        dE_out_th=f_th * dE_out, dE_out_kin=(1.0 - f_th) * dE_out, dE_out_CR=zero,
+        dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, **cr,
+        dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out,
+        dE_out_CR=(E_CR / E_total) * dE_out,
         # metals
         dMZ_in=Z_in * dM_in, dMZ_cool=Z_CGM * dM_cool, dMZ_yield_CGM=zero,
         dMZ_yield_ISM=theta["y_SN"] * dM_SFR, dMZ_wind=Z_ISM * dM_wind,
         dMZ_out=Z_CGM * dM_out, dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
-        **fount,
+        **fount, **esc, **agn, **disc,
     )
 
 
-def fluxes(z, s, M_halo_z0, theta, *, cooling="wiersma", cooling_table=None, **_):
+def fluxes(z, s, M_halo_z0, theta, *, cooling="wiersma", cooling_table=None,
+           model="fire2", halo=None, **_):
     """``closure`` with the FIRE-2 fits, for a halo growing by the accretion law of
     the other models."""
     M_halo = s["M_halo"]
+    if halo is not None:        # tabulated accretion history: (dM/dt, c_NFW)
+        theta = {**theta, "c_NFW": halo[1]}
     rvir = r_vir(M_halo, z, theta)
     v_vir = jnp.sqrt(G * M_halo / rvir)
     _, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
     fit = fire2_fits(v_vir, z, age_of_z(z), rvir, r_max)
     return closure(
         s, M_halo=M_halo, rvir=rvir, c_NFW=theta["c_NFW"],
-        dM_gross=halo_accretion(M_halo, z, theta), z=z,
+        dM_gross=halo_accretion(M_halo, z, theta) if halo is None else halo[0], z=z,
         t_dep=theta["fire_tdep_scale"] * fit["t_dep"],
         eta_M=theta["fire_eta_M_scale"] * fit["eta_M"],
         v_B=theta["fire_vB_scale"] * fit["v_B"], Z_in=fit["Z_in"],
         f_prev=fit["f_prev"], f_uv=f_UV(M_halo, z),
         f_th_acc=fit["f_th_acc"], f_th_wind=fit["f_th_wind"],
         R_turb=eddy_scale(fit["R_turb_early"], fit["R_turb_late"], fit["t_gyr"], theta),
-        theta=theta, cooling=cooling, cooling_table=cooling_table)
+        theta=theta, cooling=cooling, cooling_table=cooling_table,
+        cosmic_rays=model == "fire2cr")

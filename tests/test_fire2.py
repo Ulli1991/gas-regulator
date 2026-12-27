@@ -109,6 +109,10 @@ def test_cooling_uses_the_local_density_and_stops_above_the_last_table():
     assert rel(got, quad(integrand, 0.1 * R, R, epsrel=1e-7, limit=400)[0]) < 1e-3
     assert float(fire2.cooling_rate(n0, T0, Z, 9.0, R, -1.5, 0.1, THETA, "wiersma",
                                     table)) == 0.0
+    # the cut belongs to the tables, not to the analytic stand-in
+    simple = [float(fire2.cooling_rate(n0, T0, Z, z, R, -1.5, 0.1, THETA, "simple", None))
+              for z in (0.0, 9.5)]
+    assert simple[0] == simple[1] > 0.0
 
 
 def test_cooling_flow_timescales():
@@ -171,24 +175,24 @@ def test_overpressurised_cgm_vents_on_the_halo_dynamical_time():
 def test_fits_at_the_pivot_velocity_and_redshift_zero():
     """Their Section 4.3 at V_vir = 125 km/s, z = 0, where every power law is its
     normalisation, and the two logistics at their mid-points."""
-    fit = {k: float(v) for k, v in fire2.fire2_fits(125 * KM, 0.0, 13 * GYR, 3.0, 1.0).items()}
+    fit = {k: float(v) for k, v in fire2.fire2_fits(125 * KM, 0.0).items()}
     assert rel(fit["t_dep"], 10 ** 0.46 * GYR) < 1e-12
     assert rel(fit["eta_M"], 10 ** -0.2) < 1e-12
     assert rel(fit["v_B"], 10 ** 2.36 * KM) < 1e-12
     assert rel(fit["Z_in"], 10 ** -0.6 * 0.0134) < 0.06      # Z_sun of the package
     assert rel(fit["f_th_acc"], 10 ** -0.17) < 1e-12
     mid = {k: float(v) for k, v in
-           fire2.fire2_fits(10 ** 1.88 * KM, 0.0, 13 * GYR, 3.0, 1.0).items()}
+           fire2.fire2_fits(10 ** 1.88 * KM, 0.0).items()}
     assert rel(mid["f_prev"], 0.5 * (0.25 + 0.96)) < 1e-12
     low = {k: float(v) for k, v in
-           fire2.fire2_fits(10 ** 1.5 * KM, 0.0, 13 * GYR, 3.0, 1.0).items()}
+           fire2.fire2_fits(10 ** 1.5 * KM, 0.0).items()}
     assert rel(low["f_th_wind"], 0.5 * (0.35 + 1.0)) < 1e-12
-    slow = fire2.fire2_fits(10 * KM, 0.0, 13 * GYR, 3.0, 1.0)
+    slow = fire2.fire2_fits(10 * KM, 0.0)
     assert float(slow["f_th_acc"]) == 1.0                    # capped at one
 
 
 def test_fits_scale_with_velocity_and_redshift():
-    a = {k: float(v) for k, v in fire2.fire2_fits(250 * KM, 1.0, GYR, 3.0, 1.0).items()}
+    a = {k: float(v) for k, v in fire2.fire2_fits(250 * KM, 1.0).items()}
     lz = np.log10(2.0)
     assert rel(a["t_dep"], 10 ** 0.46 * 2 ** (-3.0 + 2.4 * lz) * 2 ** -0.7 * GYR) < 1e-12
     assert rel(a["eta_M"], 10 ** -0.2 * 2 ** (-3.7 + 4.2 * lz) * 2 ** 2.4) < 1e-12
@@ -243,17 +247,22 @@ def test_fluxes_evaluate_the_fits_for_the_model_halo():
         z, s = random_state(RNG)
         s = restrict(s, "fire2")
         theta = theta_of(model="fire2", fire_eta_M_scale=1.3, fire_vB_scale=0.8,
-                         fire_tdep_scale=2.0)
+                         fire_tdep_scale=2.0, fire_tdep_slope=1.5,
+                         fire_eta_M_slope=-0.7, fire_slope_pivot=90.0,
+                         fire_eta_M_zslope=0.8, fire_vB_zslope=-0.4)
         f = fire2.fluxes(z, s, s["M_halo"], theta, cooling="simple")
         rvir = float(physics.r_vir(s["M_halo"], z, theta))
         v_vir = np.sqrt(G * s["M_halo"] / rvir)
         t = float(gas_regulator.cosmology.age_of_z(z))
         r_max = 2.16 * rvir / theta["c_NFW"]
-        fit = fire2.fire2_fits(v_vir, z, t, rvir, r_max)
-        assert rel(float(f["eta_M"]), 1.3 * float(fit["eta_M"])) < 1e-10
-        assert rel(float(f["dM_SFR"]), s["M_ISM"] / (2.0 * float(fit["t_dep"]))) < 1e-10
+        fit = fire2.fire2_fits(v_vir, z)
+        tilt = v_vir / 90e5         # extra power laws in V_vir / (90 km/s)
+        assert rel(float(f["eta_M"]),
+                   1.3 * tilt ** -0.7 * (1 + z) ** 0.8 * float(fit["eta_M"])) < 1e-10
+        assert rel(float(f["dM_SFR"]),
+                   s["M_ISM"] / (2.0 * tilt ** 1.5 * float(fit["t_dep"]))) < 1e-10
         assert rel(float(f["dE_wind_th"] + f["dE_wind_kin"]),
-                   float(f["dM_wind"]) * (0.8 * float(fit["v_B"])) ** 2) < 1e-10
+                   float(f["dM_wind"]) * (0.8 * (1 + z) ** -0.4 * float(fit["v_B"])) ** 2) < 1e-10
         assert rel(float(f["R_turb"]),
                    float(fire2.eddy_scale(rvir, r_max, t / GYR, theta))) < 1e-10
         gross = float(physics.halo_accretion(s["M_halo"], z, theta))
@@ -272,7 +281,8 @@ def test_milky_way_equilibrium_of_the_paper():
     def rates(T0, v_turb):
         s = dict(M_halo=1e12 * M_SUN, M_CGM=M_CGM, M_ISM=M_SUN, M_star=M_SUN,
                  E_th=1.5 * M_CGM * K_B * T0 / MU, E_kin=0.5 * M_CGM * (v_turb * KM) ** 2,
-                 M_Z_CGM=0.3 * 0.0127 * M_CGM, M_Z_ISM=0.0)
+                 M_Z_CGM=0.3 * 0.0127 * M_CGM, M_Z_ISM=0.0, E_CR=0.0, M_fount=0.0,
+                 M_Z_fount=0.0, M_BH=0.0, J_ISM=0.0)
         kw = explicit(cooling="wiersma", cooling_table=table, Z_in=0.0)
         cool = float(fire2.closure(s, **kw)["dM_cool"])
         s["M_ISM"] = cool * kw["t_dep"]              # SFR = Mdot_cool
@@ -296,7 +306,7 @@ def test_integrated_run_conserves_and_barely_depends_on_the_start_redshift():
     assert rel(a["M_star"][-1], b["M_star"][-1]) < 0.05
     assert 1e10 < b["M_star"][-1] < 2e11
     assert np.all(b["M_CGM"] > 0) and np.all(b["T_CGM"] > 1e3)
-    assert set(b) >= {"E_th", "E_kin", "v_turb", "M_Z_ISM"} and "E_CR" not in b
+    assert np.all(b["E_kin"][1:] > 0) and np.all(b["E_CR"] == 0)
 
 
 # ------------------------------------------------------------------ cosmic rays
@@ -313,7 +323,9 @@ def evaluate_cr(z, s, theta=THETA_CR):
 def test_cosmic_ray_flag_selects_fire2cr():
     from gas_regulator.parameters import split_params
     assert split_params({"model": "fire2", "enable_cosmic_rays": True})[1] == "fire2cr"
-    assert "E_CR" in physics.STATE_KEYS["fire2cr"] and "E_CR" not in physics.STATE_KEYS["fire2"]
+    assert physics.SPECS["fire2cr"].cosmic_rays and not physics.SPECS["fire2"].cosmic_rays
+    assert physics.SPECS["fire2cr"][:2] + physics.SPECS["fire2cr"][3:] == \
+        physics.SPECS["fire2"][:2] + physics.SPECS["fire2"][3:]
 
 
 def test_fire2cr_without_cosmic_rays_is_fire2():
@@ -325,8 +337,8 @@ def test_fire2cr_without_cosmic_rays_is_fire2():
         a = fire2.fluxes(z, s, s["M_halo"], theta, model="fire2", cooling="simple")
         b = fire2.fluxes(z, s, s["M_halo"], theta, model="fire2cr", cooling="simple")
         for k in a:
-            if k == "f_cal":        # a diagnostic that fire2 does not compute
-                continue
+            if k in ("f_cal", "v_CR"):      # f_cal: not computed by fire2; v_CR: its
+                continue                    # gradient-safe floor of 1e-10 cm/s
             assert abs(float(a[k]) - float(b[k])) <= 1e-12 * abs(float(a[k])), k
 
 

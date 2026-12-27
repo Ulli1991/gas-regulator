@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gas-regulator"
 version = "0.3.0"
-description = "Differentiable gas-regulator model of star formation regulated by a hot CGM (Carr+23), with turbulence and cosmic-ray extensions."
+description = "Differentiable gas-regulator models of star formation regulated by the CGM (Carr+23, Pandya+23) with turbulence, cosmic rays, fountain, black hole and a fitting layer."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -32,6 +32,8 @@ python_files = ["test_*.py"]
 # tests import the figure scripts from the repository root
 pythonpath = ["."]
 markers = ["slow: integrates halos with the Wiersma tables (seconds each, after compilation)"]
+# the tests pin the bundled z = 0 table on purpose
+filterwarnings = ["ignore:cooling uses the single z = 0 table:UserWarning"]
 
 [tool.ruff]
 line-length = 100

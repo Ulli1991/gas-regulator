@@ -116,7 +116,7 @@ def test_baseline_metals_follow_carr_eq_20():
     """Mdot_Z,CGM = eta_Z y_SN SFR + Z_IGM Mdot_in - Z_CGM (Mdot_cool + Mdot_out), with
     y_SN = 0.02 by default, no ISM metal reservoir and no metals carried by the wind."""
     assert theta_of()["y_SN"] == 0.02
-    assert "M_Z_ISM" not in P.STATE_KEYS["baseline"]
+    assert not P.SPECS["baseline"].ism_metals
     theta = theta_of(eta_Z=0.2, eta_M_norm=3.0)
     for z, s, M0 in draws("baseline"):
         f, d = evaluate("baseline", z, s, M0, theta)
@@ -345,7 +345,7 @@ def test_vector_field_is_the_scaled_derivative_in_state_order(model, use_ts):
     e_unit = 3.7e48
     for z, s, M0 in draws(model, n=4):
         _, d = evaluate(model, z, s, M0, theta, use_ts)
-        keys = P.STATE_KEYS[model]
+        keys = P.STATE_KEYS
         unit = {k: (e_unit if k.startswith("E_") else M_SUN) for k in keys}
         unit["J_ISM"] = M_SUN * 3.086e21 * 1e7      # Msun kpc (100 km/s)
         y = np.array([s[k] / unit[k] for k in keys])
@@ -365,7 +365,7 @@ def test_vector_field_stays_finite_at_the_absurd_states_of_a_diverging_solve():
     from gas_regulator.cooling import resolve_table_path
     from gas_regulator.cosmology import age_of_z
     theta, model, _, _, table = split_params({"model": "fire2"})
-    keys = P.STATE_KEYS[model]
+    keys = P.STATE_KEYS
     y = dict.fromkeys(keys, 0.0)
     y.update(M_halo=1.46e10, M_CGM=-7.11e151, M_ISM=7.11e151, M_star=6.87e147,
              E_th=-2.98e155, E_kin=3.27e150, M_Z_CGM=-8.7e147, M_Z_ISM=8.93e147,
@@ -401,3 +401,27 @@ def test_floors_keep_a_slightly_negative_state_physical():
     # cosmic rays cannot diffuse out of an empty (overshot) reservoir
     f, _ = evaluate("turbcr", z, {**s, "E_CR": -1e-3 * s["E_th"]}, s["M_halo"], theta_of())
     assert f["dE_CR_diff"] == 0.0
+
+
+@pytest.mark.parametrize("alpha", [1.5, 3.0, 1.4, 2.2])
+def test_profile_integrals_have_no_singular_slope(alpha):
+    """rho_0 and the cooling integral at the slopes where their closed forms are
+    0 / 0 (alpha = 3 and alpha = 3/2), against direct quadrature."""
+    theta = {**split_params({"cooling": "simple"})[0], "alpha": jnp.asarray(alpha)}
+    M, R, T = 3e9 * M_SUN, 3e23, 4e5
+    r0 = 0.1 * R
+    rho0 = float(P.rho_0(M, R, theta))
+    mass = quad(lambda r: 4 * np.pi * r ** 2 * rho0 * (r / r0) ** -alpha, r0, R)[0]
+    assert rel(mass, M) < 1e-8
+    lam = float(P.simple_cooling(T, theta))
+    want = quad(lambda r: 4 * np.pi * r ** 2 * (rho0 * (r / r0) ** -alpha / MU_H) ** 2 * lam,
+                r0, R)[0]
+    got = float(P.cooling_rate(rho0, R, T, 0.0, 0.0, theta, "simple"))
+    assert rel(got, want) < 1e-8
+    grad = jax.grad(lambda a: P.cooling_rate(P.rho_0(M, R, {**theta, "alpha": a}), R, T, 0.0,
+                                             0.0, {**theta, "alpha": a}, "simple"))(
+        jnp.asarray(alpha))
+    h = 1e-5
+    fd = [float(P.cooling_rate(P.rho_0(M, R, {**theta, "alpha": a}), R, T, 0.0, 0.0,
+                               {**theta, "alpha": a}, "simple")) for a in (alpha - h, alpha + h)]
+    assert rel(float(grad), (fd[1] - fd[0]) / (2 * h)) < 1e-4

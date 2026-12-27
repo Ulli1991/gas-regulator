@@ -1,5 +1,7 @@
-"""Gas-regulator model of star formation regulated by a hot CGM (Carr et al. 2023),
-with a turbulent-CGM extension and a cosmic-ray extension.
+"""Gas-regulator models of star formation regulated by the CGM: Carr et al. 2023 and
+Pandya et al. 2023 as published, and extensions with turbulence, cosmic rays, a
+fountain, a gas disc, wind escape and a black hole. Differentiable, with a fitting
+layer (``fit``) for galaxy scaling relations.
 
 The model is written in JAX/diffrax and needs 64-bit floats, which importing this
 package enables for the whole process (``jax_enable_x64``).
@@ -23,6 +25,7 @@ from . import (  # noqa: E402
     fit,
     histories,
     physics,
+    presets,
 )
 from .model import (  # noqa: E402
     SolverError,
@@ -35,5 +38,6 @@ from .parameters import default_params  # noqa: E402
 
 __version__ = "0.3.0"
 __all__ = ["SolverError", "behroozi19", "constants", "cooling", "cosmology",
-           "default_params", "fit", "halo_mass_at", "histories", "physics", "run_halo_grid",
+           "default_params", "fit", "halo_mass_at", "histories", "physics", "presets",
+           "run_halo_grid",
            "run_single_halo", "solve"]

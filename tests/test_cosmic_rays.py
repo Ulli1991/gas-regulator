@@ -225,7 +225,7 @@ def test_no_cosmic_ray_terms_without_cosmic_rays():
         for model in ("hybrid", "turb"):
             f = physics.fluxes(z, gas, gas["M_halo"], theta_of(), model=model,
                                cooling="simple")
-            assert all(float(f[k]) == 0.0 for k in physics.NO_COSMIC_RAYS)
+            assert all(float(f[k]) == 0.0 for k in physics.CR_TERMS)
             assert float(f["v_CR"]) == 0.0
 
 

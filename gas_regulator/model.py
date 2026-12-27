@@ -1,9 +1,11 @@
 """Time integration of the gas-regulator model with diffrax.
 
-``solve`` is pure JAX: it can be differentiated with respect to any numeric
-parameter, the halo mass or the redshifts, and vmapped. ``run_single_halo`` and
-``run_halo_grid`` wrap it and return NumPy results in solar units.
+``solve`` returns JAX arrays and can be differentiated with respect to any numeric
+parameter, the halo mass or the start redshift; an array of halo masses is
+integrated in one vmapped solve. ``run_single_halo`` and ``run_halo_grid`` wrap it
+and return NumPy results.
 """
+import warnings
 from functools import cache
 
 import diffrax
@@ -11,24 +13,23 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import fire2
-from .constants import GYR, K_B, KPC, M_SUN, MU, Z_SUN
+from . import fire2, physics
+from .constants import GYR, K_B, KPC, M_SUN, MU, YEAR, Z_SUN
 from .cooling import get_table, resolve_table_path
 from .cosmology import age_of_z, hubble, z_of_t
 from .parameters import split_params
 from .physics import (
     ENERGY_KEYS,
-    EXTRA_KEYS,
-    FOUNTAIN_KEYS,
-    J_UNIT,
+    J_SOLAR,
+    SPECS,
     STATE_KEYS,
     T_vir,
     derivatives,
     floor_state,
-    fluxes,
     halo_accretion,
     initial_state,
     r_vir,
+    state_units,
 )
 
 
@@ -52,37 +53,27 @@ def halo_mass_at(M_halo_z0, z, theta):
     return jnp.exp(sol.ys[-1])
 
 
-def _units(model, e_unit):
-    """Scaling of each state component: Msun for masses, e_unit for energies and
-    Msun kpc (100 km/s) for the angular momentum."""
-    return {k: (e_unit if k in ENERGY_KEYS else J_UNIT if k == "J_ISM" else M_SUN)
-            for k in STATE_KEYS[model]}
-
-
-def _unpack(y, model, e_unit):
-    units = _units(model, e_unit)
-    s = {k: y[..., i] * units[k] for i, k in enumerate(STATE_KEYS[model])}
-    for k in (*ENERGY_KEYS, "M_Z_ISM", *FOUNTAIN_KEYS, *EXTRA_KEYS):
-        s.setdefault(k, jnp.zeros_like(s["M_halo"]))
-    return s
-
-
 def flux_function(model):
     """The function returning every exchange term of ``model``."""
-    return fire2.fluxes if model.startswith("fire2") else fluxes
+    return fire2.fluxes if SPECS[model].family == "fire2" else physics.fluxes
 
 
 STATE_BOUND = 1e25     # in solver units (Msun, e_unit, J_UNIT); real states are < 1e16
+# flux-dict entries returned with the solution, and the unit each is divided by
+DIAGNOSTICS = {"T_CGM": 1.0, "Z_CGM": Z_SUN, "Z_ISM": Z_SUN, "v_turb": 1.0,
+               "dM_SFR": M_SUN / YEAR, "L_gamma": 1.0, "r_disc": KPC, "Sigma_gas": 1.0,
+               "P_cr_over_P_th": 1.0}
 
 
-def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
-                  tabulated=False):
+def _fluxes_at(t, y, args, *, model, use_nfw_ts, cooling, cooling_table, tabulated):
+    """(flux dict, state units) at cosmic time t for the state y in solver units."""
     theta, M_halo_z0, e_unit, hist = args
     # A diverging iteration of the implicit solve can ask for the rates at absurd
     # states (1e150 Msun), where they overflow. Such a step is rejected, but a
     # non-finite value in it still poisons the derivatives of the solve.
     y = jnp.clip(y, -STATE_BOUND, STATE_BOUND)
-    s = floor_state(_unpack(y, model, e_unit))
+    units = state_units(e_unit)
+    s = floor_state({k: y[i] * units[k] for i, k in enumerate(STATE_KEYS)})
     halo = None
     if tabulated:       # dM/dt = M dlnM/dt and c_NFW, linear in time between nodes
         t_grid, dlnM_dt, c_grid = hist
@@ -90,38 +81,50 @@ def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
     f = flux_function(model)(z_of_t(t), s, M_halo_z0, theta, model=model,
                              use_nfw_ts=use_nfw_ts, cooling=cooling,
                              cooling_table=cooling_table, halo=halo)
-    d = derivatives(f, theta, model)
-    units = _units(model, e_unit)
-    return jnp.stack([d[k] / units[k] for k in STATE_KEYS[model]])
+    return f, units
+
+
+def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
+                  tabulated=False):
+    f, units = _fluxes_at(t, y, args, model=model, use_nfw_ts=use_nfw_ts,
+                          cooling=cooling, cooling_table=cooling_table,
+                          tabulated=tabulated)
+    d = derivatives(f, args[0], model)
+    return jnp.stack([jnp.asarray(d[k] / units[k], dtype=y.dtype) for k in STATE_KEYS])
 
 
 def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hist, *,
            model, use_nfw_ts, cooling, cooling_table, max_steps, tabulated,
            forward_mode=False):
+    """(CGS state, diagnostics, success, number of steps) at the redshifts save_z."""
+    static = dict(model=model, use_nfw_ts=use_nfw_ts, cooling=cooling,
+                  cooling_table=cooling_table, tabulated=tabulated)
     s0 = initial_state(M_halo_init, z_start, theta)
     # energies are evolved in units of the initial specific virial energy times Msun,
     # so every non-zero component starts at >~ 1 and one atol serves them all
     Tvir0 = T_vir(M_halo_init, r_vir(M_halo_init, z_start, theta))
     e_unit = (K_B * Tvir0 / MU) * M_SUN
-    units = _units(model, e_unit)
-    y0 = jnp.stack([s0[k] / units[k] for k in STATE_KEYS[model]])
-
-    def vf(t, y, args):
-        return _vector_field(t, y, args, model=model, use_nfw_ts=use_nfw_ts,
-                             cooling=cooling, cooling_table=cooling_table,
-                             tabulated=tabulated)
-
+    units = state_units(e_unit)
+    args = (theta, M_halo_z0, e_unit, hist)
     ts = age_of_z(save_z)
     t0, t1 = age_of_z(z_start), ts[-1]
     sol = diffrax.diffeqsolve(
-        diffrax.ODETerm(vf), diffrax.Kvaerno5(), t0=t0, t1=t1, dt0=(t1 - t0) * 1e-3,
-        y0=y0, args=(theta, M_halo_z0, e_unit, hist), saveat=diffrax.SaveAt(ts=ts),
+        diffrax.ODETerm(lambda t, y, a: _vector_field(t, y, a, **static)),
+        diffrax.Kvaerno5(), t0=t0, t1=t1, dt0=(t1 - t0) * 1e-3,
+        y0=jnp.stack([s0[k] / units[k] for k in STATE_KEYS]), args=args,
+        saveat=diffrax.SaveAt(ts=ts),
         stepsize_controller=diffrax.PIDController(rtol=rtol, atol=atol, dtmax=dtmax),
         max_steps=max_steps, throw=False,
         adjoint=(diffrax.ForwardMode() if forward_mode
                  else diffrax.RecursiveCheckpointAdjoint()))
-    state = _unpack(sol.ys, model, e_unit)
-    return state, diffrax.is_successful(sol.result), sol.stats["num_steps"]
+
+    def diagnostics(t, y):
+        f = _fluxes_at(t, y, args, **static)[0]
+        return {k: jnp.asarray(f[k] / unit, dtype=y.dtype) for k, unit in DIAGNOSTICS.items()}
+
+    state = {k: sol.ys[..., i] * units[k] for i, k in enumerate(STATE_KEYS)}
+    return (state, jax.vmap(diagnostics)(ts, sol.ys), diffrax.is_successful(sol.result),
+            sol.stats["num_steps"])
 
 
 @cache
@@ -170,7 +173,42 @@ def _prepare(params, cooling_table=None):
     return theta, model, use_ts, cooling, table
 
 
-def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
+def _concrete(x):
+    """x as a NumPy array, or None if it is being traced (then it is not checked)."""
+    return None if isinstance(x, jax.core.Tracer) else np.asarray(x, dtype=float)
+
+
+def _check_inputs(M_halo_z0, z_start, z_end, save_z, history):
+    """Reject inputs that would fail later with an obscure message; return z_end."""
+    if history is None and (M_halo_z0 is None or z_start is None):
+        raise ValueError("give M_halo_z0 and z_start, or a tabulated history")
+    M, z0 = _concrete(0.0 if M_halo_z0 is None else M_halo_z0), _concrete(
+        0.0 if z_start is None else z_start)
+    if M is not None and M.ndim > 1:
+        raise ValueError("M_halo_z0 must be a scalar or a 1D array")
+    if save_z is None:
+        z_end = 0.0 if z_end is None else z_end
+        zs = None if z0 is None or _concrete(z_end) is None or history is not None \
+            else np.array([z0, _concrete(z_end)])
+    else:
+        zs = _concrete(save_z)
+        if zs is not None:
+            if z_end is not None and _concrete(z_end) is not None \
+                    and abs(zs[-1] - _concrete(z_end)) > 1e-12:
+                raise ValueError(f"save_z ends at z = {zs[-1]} but z_end = {z_end}; "
+                                 "leave z_end out when giving save_z")
+            z_end = zs[-1]
+            if history is None and z0 is not None and zs[0] > z0:
+                raise ValueError("save_z must not exceed z_start")
+        elif z_end is None:
+            z_end = save_z[-1]
+    if zs is not None and (zs.ndim != 1 or np.any(np.diff(zs) >= 0)):
+        raise ValueError("redshifts must be strictly descending "
+                         "(z_start > z_end; save_z from early to late)")
+    return z_end
+
+
+def solve(M_halo_z0=None, z_start=None, z_end=None, params=None, *, save_z=None,
           n_save=60, rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None,
           max_steps=100_000, history=None, forward_mode=False):
     """Integrate one halo (or, for an array of M_halo_z0, a batch) from z_start to z_end.
@@ -178,10 +216,11 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
     Parameters
     ----------
     M_halo_z0 : halo mass at z = 0 [Msun]; scalar or 1D array.
-    z_start, z_end : initial and final redshift.
+    z_start, z_end : initial and final redshift (z_end: 0, or the last of save_z).
     params : dict overriding entries of ``default_params``.
-    save_z : redshifts at which to return the state (descending, ending at the
-        final redshift); default ``n_save`` points linear in z.
+    save_z : redshifts at which to return the state (strictly descending, none
+        above z_start; the run ends at the last); default ``n_save`` points linear
+        in z between z_start and z_end.
     rtol, atol : tolerances on the scaled state (masses in Msun, energies in
         units of the initial virial specific energy times Msun).
     max_step : largest time step [s].
@@ -197,13 +236,24 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
 
     Returns
     -------
-    dict of JAX arrays, time along the last axis: M_halo, M_CGM, M_ISM, M_star,
-    M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount, M_BH [Msun], J_ISM [Msun kpc km/s], E_th,
-    E_kin, E_CR, E_CGM [erg], T_CGM [K], Z_CGM, Z_ISM [Z_sun], redshift, time [Gyr],
-    and ``success`` (False where the integration stopped early; those states are not
-    valid) and ``num_steps``.
+    dict of JAX arrays, time along the last axis, with the same keys for every
+    model (a reservoir the model does not have is zero):
+
+    M_halo, M_CGM, M_ISM, M_star, M_Z_CGM, M_Z_ISM, M_fount, M_Z_fount, M_BH [Msun];
+    J_ISM [Msun kpc km/s]; E_th, E_kin, E_CR, E_CGM (their sum) [erg]; T_CGM [K];
+    Z_CGM, Z_ISM [Z_sun]; v_turb [cm/s]; SFR [Msun/yr]; L_gamma [erg/s]; r_disc
+    [kpc]; Sigma_gas [g/cm^2]; P_cr_over_P_th; redshift; time [Gyr]; ``success``
+    (False where the integration stopped early; those states are not valid) and
+    ``num_steps``.
     """
     theta, model, use_ts, cooling, table = _prepare(params)
+    z_end = _check_inputs(M_halo_z0, z_start, z_end, save_z, history)
+    if (table is not None and not get_table(table).redshift_dependent
+            and (_concrete(z_start) is None or history is not None or z_start > 0)):
+        warnings.warn(
+            f"cooling uses the single z = 0 table {table} at every redshift; point "
+            "GAS_REGULATOR_COOLING_TABLES or the 'cooling_table' parameter at the "
+            "full Wiersma+09 set for redshift-dependent cooling", stacklevel=2)
     if history is not None:
         z_start, M0, M_init, hist = _history_arrays(history, theta)
         if abs(float(history["z"][-1]) - z_end) > 1e-12:
@@ -215,7 +265,7 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
         save_z = jnp.linspace(z_start, z_end, n_save)
     save_z = jnp.asarray(save_z, dtype=jnp.float64)
     if history is not None:
-        pass
+        pass        # M_init comes from the table
     elif M_halo_init is None:
         M_init = halo_mass_at(M0, z_start, theta) if M0.ndim == 0 else \
             jax.vmap(halo_mass_at, in_axes=(0, None, None))(M0, z_start, theta)
@@ -225,36 +275,19 @@ def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
     dtmax = jnp.inf if max_step is None else max_step
     run = _compiled(model, use_ts, cooling, table, int(max_steps), M0.ndim == 1,
                     history is not None, bool(forward_mode))
-    s, ok, nsteps = run(M0, M_init, z_start, save_z, theta, rtol, atol, dtmax, hist)
-
-    M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)
-    M_ISM = jnp.maximum(s["M_ISM"], 1e-30 * M_SUN)
-    out = {k: s[k] / M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star",
-                                     "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount",
-                                     "M_BH")}
-    out["J_ISM"] = s["J_ISM"] / (M_SUN * KPC * 1e5)
-    out.update(
-        E_th=s["E_th"], E_kin=s["E_kin"], E_CR=s["E_CR"],
-        E_CGM=s["E_th"] + s["E_kin"] + s["E_CR"],
-        # E_th / M is k T / mu, except (3/2) k T / mu in the fire2 model
-        T_CGM=((2.0 / 3.0) * fire2.MU_P23 if model.startswith("fire2") else MU) / K_B
-        * s["E_th"] / M_CGM,
-        Z_CGM=s["M_Z_CGM"] / M_CGM / Z_SUN, Z_ISM=s["M_Z_ISM"] / M_ISM / Z_SUN,
-        v_turb=jnp.sqrt(2.0 * jnp.maximum(s["E_kin"], 0.0) / M_CGM),
-        redshift=save_z, time=age_of_z(save_z) / GYR, success=ok, num_steps=nsteps)
+    s, diag, ok, nsteps = run(M0, M_init, z_start, save_z, theta, rtol, atol, dtmax, hist)
+    out = {k: s[k] / (1.0 if k in ENERGY_KEYS else J_SOLAR if k == "J_ISM" else M_SUN)
+           for k in STATE_KEYS}
+    if not SPECS[model].ism_metals:     # the seed is carried along but means nothing
+        out["M_Z_ISM"] = jnp.zeros_like(out["M_Z_ISM"])
+    out["E_CGM"] = s["E_th"] + s["E_kin"] + s["E_CR"]
+    out.update({("SFR" if k == "dM_SFR" else k): v for k, v in diag.items()})
+    out.update(redshift=save_z, time=age_of_z(save_z) / GYR, success=ok, num_steps=nsteps)
     return out
 
 
 def _to_numpy(out, model, params, table):
     res = {k: np.asarray(v) for k, v in out.items()}
-    if model in ("baseline", "hybrid"):
-        for k in ("E_th", "E_kin", "v_turb"):
-            del res[k]
-    if model == "baseline":
-        for k in ("M_Z_ISM", "Z_ISM"):
-            del res[k]
-    if model not in ("turbcr", "fire2cr"):
-        del res["E_CR"]
     res.update(model=model, params=dict(params or {}), cooling_table=table)
     return res
 
@@ -270,8 +303,9 @@ def run_single_halo(M_halo_z0=None, z_start=None, z_end=0.0, params=None, n_save
                 max_step=max_step, M_halo_init=M_halo_init, max_steps=max_steps,
                 history=history)
     if not bool(out["success"]):
+        M0 = history["M_halo"][-1] if history is not None else M_halo_z0
         raise SolverError(
-            f"integration to M_halo = {float(out['M_halo'][-1]):.3e} Msun from "
+            f"integration of the M_halo(z = 0) = {float(M0):.3e} Msun halo from "
             f"z = {float(out['redshift'][0])} "
             f"stopped after {int(out['num_steps'])} steps (max_steps = {max_steps})")
     return _to_numpy(out, model, params, table)

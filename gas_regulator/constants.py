@@ -15,9 +15,11 @@ KPC = 1e3 * PARSEC      # cm
 C_LIGHT = 2.998e10      # cm / s
 YEAR = 3.154e7          # s
 GYR = 1e9 * YEAR        # s
+KM = 1e5                # cm
 
 # Mean particle masses
 MU = 0.6 * M_P                 # per particle, ionised gas
+MU_P23 = 0.59 * M_P            # per particle, as in Pandya+23
 MU_H = (1.0 / 0.75) * M_P      # per hydrogen atom (n_H = rho / MU_H)
 
 # Solar metal mass fraction

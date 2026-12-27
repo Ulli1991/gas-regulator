@@ -42,3 +42,22 @@ def test_timeout_stops_background_processes(tmp_path):
          "--timeout", "1")
     time.sleep(1.5)
     assert not late.exists()
+
+
+def test_region_can_be_named_by_functions(tmp_path):
+    """--functions FIRST,LAST covers from the first function's first line to the last
+    one's last line, wherever they are in the file; an unknown name is an error."""
+    target = tmp_path / "target.py"
+    source = "x = 1 <= 2\n\n\ndef f(a, b):\n    return a <= b\n\n\ndef g(a, b):\n    return a\n"
+    target.write_text(source)
+
+    def run(names):
+        out = subprocess.run(
+            [sys.executable, str(TOOL), "--file", str(target), "--functions", names,
+             "--cwd", str(tmp_path), "--cmd", "true"], capture_output=True, text=True,
+            check=False)
+        assert target.read_text() == source
+        return out
+    out = run("f,g")
+    assert "target.py:4-9" in out.stdout and out.stdout.count("] SURVIVED") == 1
+    assert "no top-level function" in run("f,h").stderr

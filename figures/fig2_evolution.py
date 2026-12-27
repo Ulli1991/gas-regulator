@@ -43,7 +43,7 @@ def generate(args):
     ax[1].set_xlabel("time [Gyr]")
     ax[1].set_ylabel(r"$E_{\rm CGM}\ [{\rm erg}]$")
     ax[1].grid(alpha=0.3)
-    if "E_th" in r:
+    if (r["E_kin"] > 0).any():
         ax[1].plot(t, r["E_th"], "--", label=r"$E_{\rm th}$")
         ax[1].plot(t, r["E_kin"], ":", label=r"$E_{\rm kin}$")
     ax[1].legend(frameon=False)

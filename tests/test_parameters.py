@@ -17,6 +17,8 @@ ACTIVE_IN = {
     "alpha_cool_high": "simple", "T_transition": "simple",
     "fire_tdep_scale": "fire2", "fire_eta_M_scale": "fire2", "fire_vB_scale": "fire2",
     "fire_Rturb_pivot": "fire2", "fire_Rturb_slope": "fire2",
+    "fire_tdep_slope": "fire2", "fire_eta_M_slope": "fire2", "fire_slope_pivot": "fire2",
+    "fire_eta_M_zslope": "fire2", "fire_vB_zslope": "fire2",
 }
 VARIANT = {
     "hybrid": dict(model="hybrid", use_nfw_ts=False, cooling="wiersma"),
@@ -41,7 +43,9 @@ def test_every_numeric_parameter_changes_the_right_hand_side(key):
     rng = np.random.default_rng(3)
     base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5,
             "f_fountain": 0.2, "f_fountain_wind": 0.5, "kappa_CR_slope": 0.5,
-            "wind_escape": 0.6, "f_BH": 1e-3}
+            "fountain_energy_share": 0.5,
+            "wind_escape": 0.6, "f_BH": 1e-3, "fire_tdep_slope": 0.5,
+            "fire_eta_M_slope": -0.5, "fire_eta_M_zslope": 0.5, "fire_vB_zslope": 0.5}
     moved = False
     for hot in (True, False, True, False):
         z, s = random_state(rng, hot=hot)
@@ -69,6 +73,28 @@ def test_unknown_parameters_are_rejected():
         split_params({"cooling": "tabulated"})
     with pytest.raises(ValueError, match="fire2"):
         split_params({"model": "fire2", "use_nfw_timescales": True})
+    # switches that could only be ignored are refused
+    with pytest.raises(ValueError, match="always has turbulence"):
+        split_params({"model": "fire2", "enable_turbulence": True})
+    with pytest.raises(ValueError, match="model='hybrid'"):
+        split_params({"model": "baseline", "enable_turbulence": True})
+    with pytest.raises(ValueError, match="model='hybrid'"):
+        split_params({"model": "baseline", "enable_cosmic_rays": True})
+    with pytest.raises(ValueError, match="turbulent model"):
+        split_params({"model": "hybrid", "use_nfw_timescales": True})
+    with pytest.raises(ValueError, match="turbulent model"):
+        split_params({"use_nfw_timescales": True})
+
+
+@pytest.mark.parametrize("key,bad,good", [
+    ("r0_fraction", (0.0, 1.0, -0.1), 0.5), ("f_rec", (1.0, -0.1), 0.0),
+    ("kappa_CR_slope", (2.0, -0.5), 1.99), ("fountain_energy_share", (1.01, -0.1), 1.0),
+    ("f_fountain", (1.5,), 1.0), ("wind_escape", (-0.2, 1.2), 0.0)])
+def test_values_outside_their_range_are_refused(key, bad, good):
+    for value in bad:
+        with pytest.raises(ValueError, match=key):
+            split_params({key: value})
+    assert float(split_params({key: good})[0][key]) == good
 
 
 @pytest.mark.parametrize("flags,model,ts", [
@@ -78,7 +104,10 @@ def test_unknown_parameters_are_rejected():
     (dict(enable_turbulence=True, use_nfw_timescales=True), "turb", True),
     (dict(enable_cosmic_rays=True), "turbcr", False),
     (dict(model="fire2"), "fire2", False),
-    (dict(model="fire2", enable_turbulence=True), "fire2", False),
+    (dict(model="turb"), "turb", False),
+    (dict(model="turbcr", use_nfw_timescales=True), "turbcr", True),
+    (dict(model="hybrid", enable_cosmic_rays=True), "turbcr", False),
+    (dict(model="fire2cr"), "fire2cr", False),
     (dict(model="fire2", enable_cosmic_rays=True), "fire2cr", False),
 ])
 def test_flags_select_the_model(flags, model, ts):

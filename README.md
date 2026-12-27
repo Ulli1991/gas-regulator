@@ -117,15 +117,14 @@ stellar mass at z = 0 relative to the same model without CRs is
 | | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
 |---|---|---|---|
 | default | −2.0% | +0.8% | −7.2% |
-| `kappa_CR_slope = 1` | −1.9% | +0.3% | −2.1% |
+| `kappa_CR_slope = 1` | −2.2% | +0.2% | −2.1% |
 | no losses in the galaxy | −2.8% | −6.7% | −22.5% |
 
-Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 13 by default, 2.8 with
-slope 1, 22 without losses in the galaxy; the last two rows were measured with a
-fixed disc size of 3% of `r_vir`, before the disc model below). The losses in the galaxy matter most:
+Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 13 by default, 3.1 with
+slope 1, 22 without losses in the galaxy). The losses in the galaxy matter most:
 the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way's), so
 more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
-`L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
+`L_gamma / SFR` comes out near 4e39 erg/s per M☉/yr, about ten times the Milky Way's.
 Treat the CR results at this mass as bounded by the last two rows.
 
 On the `fire2` closures (`model="fire2", enable_cosmic_rays=True`) the same reservoir
@@ -151,7 +150,8 @@ default.
 - **Wind escape** (`wind_escape`, 0 to 1). A wind whose termination shock would lie
   outside `r_vir` leaves the halo with its mass, metals and energy instead of
   heating the CGM. The shock radius follows from the wind's momentum flux and the
-  CGM pressure, cosmic rays included.
+  CGM pressure (thermal, turbulent and cosmic-ray). The cosmic rays injected by
+  supernovae are not reduced by the escaping or the fountain share.
 - **Black hole** (`f_BH`). A share `f_BH` of the cooling flow is accreted once the
   halo approaches `M_halo_BH` (1e12 M☉). A power `eps_AGN · Ṁ c²` heats the CGM, the
   share `f_CR_AGN` of it as cosmic rays in the model that has them.
@@ -161,7 +161,7 @@ full cooling tables), relative to the same model without the addition:
 
 | | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
 |---|---|---|---|
-| `wind_escape = 1` | +36% | +0.2% | −10% |
+| `wind_escape = 1` | +22% | −1.3% | −9% |
 | `f_BH = 1e-4` | 0 | −0.5% | −1.4% |
 | `f_BH = 1e-3` | 0 | −4.7% | −54% |
 
@@ -206,62 +206,198 @@ z = 15).
 
 ## Fitting
 
-`gas_regulator.fit` adjusts chosen parameters so that z = 0 observables of a set of
-halos match observed relations, by bounded least squares in log10 of the parameters.
+`gas_regulator.fit` adjusts chosen parameters so that observables of a set of halos
+match observed relations, by bounded least squares in log10 of the parameters with
+exact Jacobians (forward mode through the solver).
 
 ```python
 import numpy as np
 from gas_regulator import fit
-M = 10 ** np.arange(10.0, 12.6, 0.5)
-targets = [fit.smhm_target(M), fit.gamma_ray_target(M[2:])]
-free = {"fire_vB_scale": (0.2, 5), "fire_eta_M_scale": (0.1, 10), "eta_CR": (0.01, 0.5)}
-r = fit.fit(targets, free, {"model": "fire2", "enable_cosmic_rays": True, "f_CGM_init": 1.0})
-r.best, r.log10_sigma, r.correlation, r.per_target, r.at_bound
+M = np.array([3e10, 1e11, 3e11, 1e12, 2e12])
+mid = M[1:4]
+targets = [fit.smhm_target(M), *[fit.smhm_target(M[1:], z=z) for z in (0.5, 1, 2)],
+           fit.main_sequence_target(mid), fit.gas_fraction_target(M[:4]),
+           fit.mzr_target(mid), fit.local_group_gamma_target(mid)]
+free = {"fire_vB_scale": (0.2, 5), "fire_eta_M_scale": (0.1, 10),
+        "fire_tdep_scale": (0.1, 10), "y_SN": (0.004, 0.1), "Sigma_crit_CR": (0.004, 0.5)}
+r = fit.fit(targets, free, {"model": "fire2", "enable_cosmic_rays": True, "f_CGM_init": 1.0},
+            priors={"y_SN": 0.3, "Sigma_crit_CR": 0.48})
+r.best, r.log10_sigma, r.correlation, r.offsets, r.per_target, r.reduced_chi2
 ```
 
-Built-in targets are the stellar-to-halo-mass relation of Behroozi+19 and the
-γ-ray luminosity against SFR of Ackermann+12 (L = 1.85e39 erg/s (SFR / 1.34 M☉/yr)^1.16).
-Any other relation, such as gas fractions or metallicities, is a `fit.Target` with
-observed values that you supply; none are built in. `fit.predict` returns the
-observables themselves (M★, f_gas, Z_ISM, SFR, L_γ, P_cr/P_th, M_BH, disc radius).
+Most relations are functions of stellar mass, so they are compared as ratios at the
+model's own stellar mass (`fit.predict` returns them). Each target has an independent
+error per point and a common-mode error; the latter is fitted as one offset per
+target with a Gaussian prior, so a shared calibration error does not average down.
 
-Example fits (start z = 10, full CGM, full cooling tables, 0.2 dex on M★ and 0.3 dex
-on L_γ; six halos from 1e10 to 3e12 M☉):
-
-| fit | free parameters, best value | χ² before → after | worst point |
+| target | data | errors (per point / common) | fit together with |
 |---|---|---|---|
-| `fire2`, M★ only | wind speed × 1.33, mass loading × 1.55 | 23.9 → 5.7 (6 points) | 3e12 M☉: M★ 2.6× too high |
-| `fire2` + cosmic rays, M★ and L_γ | × 1.05, × 1.63, `eta_CR` = 0.5 (upper bound) | 22.2 → 2.9 (10 points) | 3e12 M☉: M★ 1.8× too high |
-| the same with a black hole | × 0.81, × 1.98, `eta_CR` = 0.5 (upper bound), `f_BH` = 1.8e-4 | 21.3 → 2.0 (10 points) | L_γ at 3e12 M☉ 1.9× too low |
+| `smhm_target(M, z)` | Behroozi+19 at the halo's Bryan & Norman virial mass | z = 0: 0.2 (0.45 below 3e10, 0.3 above 1e12) / none; z > 0: 0.1 / 0.3 | |
+| `main_sequence_target` | Saintonge & Catinella 2022 | 0.1 / 0.25 | |
+| `gas_fraction_target` | Scholte+24 HI stacks × 1.36 × (1 + H2/HI from xGASS) | 0.1 / 0.25 | `fire_tdep_scale` free |
+| `mzr_target` | Curti+20 | 0.15 / none | `y_SN` free, prior 0.3 dex |
+| `local_group_gamma_target` | L_γ/SFR = 10^38.5, a synthesis from SMC, LMC, M33 and the Milky Way | 0.1 / 0.3 | `Sigma_crit_CR` free, `eta_CR` fixed |
+| `gamma_ray_target` | Ackermann+12 L_γ–SFR | 0.3 / none | upper envelope only: set by starbursts |
 
-Things to know before relying on these:
+The coefficients were read from the papers' arXiv sources and re-checked
+independently. The error budgets, the choice of targets and their order follow
+`docs/fit_data/3_critique.md`; they are judgements, not published numbers. The
+split into 0.1 dex per point plus the common-mode term is a choice made here.
 
-- The two wind parameters are strongly anti-correlated (−0.85 to −0.95): stellar
-  masses alone fix one combination of them. Gas fractions and metallicities are what
-  would separate them.
-- `eta_CR` runs into its upper bound of 0.5, well above the usual 0.1. With the
-  in-galaxy losses as modelled, dwarfs are too γ-ray faint otherwise. Read this as a
-  shortcoming of the loss model, not as a measurement.
-- Uncertainties are a local Gaussian estimate from the Jacobian and ignore model
-  error. For a parameter on a bound (`at_bound`) they mean nothing.
-- The Jacobian is exact, by forward-mode differentiation through the solver
-  (`solve(..., forward_mode=True)`), with a central-difference fallback if it ever
-  returns non-finite values; `FitResult.jacobian` says which was used. The first
-  two fits above use the exact Jacobian; the third was run before the fix below and
-  used the fallback.
+### What the fits show
 
-Gradients used to fail for halos of 1e12 M☉ and above without cosmic rays. Where the
-cooling tables begin (z ≈ 9), one iteration of the implicit solve diverged to states
-of 1e151 M☉, at which the rates overflowed. The solver rejected that step, so results
-were unaffected, but the non-finite value broke the derivatives of the whole solve.
-The solver now evaluates the rates on a bounded state (`STATE_BOUND`), and forward-
-and reverse-mode gradients agree with finite differences to 0.1-3% for `fire2` with
-and without cosmic rays from 1e10 to 3e12 M☉.
+`fire2` with cosmic rays, start z = 10, full CGM, full cooling tables, halos of
+3e10 to 2e12 M☉. Wind speed and mass loading are scale factors on the FIRE-2 fits.
+
+| fit | wind speed × | mass loading × | their correlation | reduced χ² |
+|---|---|---|---|---|
+| 1. M★(z = 0) only | 1.34 ± 0.15 dex | 0.85 ± 0.32 dex | −0.93 | 0.19 |
+| 2. + M★ at z = 0.5, 1, 2 | 0.57 ± 0.07 | 8.9 ± 0.39 | −0.94 | 1.25 |
+| 3. + main sequence | 0.73 ± 0.12 | 4.2 ± 0.27 | −0.91 | 2.9 (not converged in 40 evaluations) |
+| 4. all targets; depletion time, yield and CR loss also free | 0.73 ± 0.03 | 3.9 ± 0.10 | −0.14 | 2.1 |
+| 5. fit 4 plus slopes in V_vir on depletion time and mass loading | 0.67 ± 0.04 | 3.2 ± 0.17 | −0.38 | 2.1 |
+| 6. fit 5 plus powers of (1 + z) on mass loading and wind speed | 0.77 ± 0.12 | 0.48 ± 0.40 | | 1.5 |
+| 7. fit 6 plus a black hole and its mass at 1e12 M☉ | 0.53 ± 0.07 | 2.7 ± 0.19 | | 0.84 |
+
+In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN` =
+0.0175 (± 0.08 dex) and `Sigma_crit_CR` = 0.027 g/cm² (± 0.29 dex).
+
+- **The wind degeneracy is broken only by the full set**: the correlation between
+  wind speed and mass loading stays at −0.91 to −0.94 through fits 1-3 and falls
+  to −0.14 in fit 4. Stellar masses at z = 0
+  alone prefer fast winds with the FIRE-2 loading; the history of stellar mass
+  prefers winds 0.7× as fast carrying 4× the mass.
+- **Cosmic rays need no tuning against normal galaxies.** With `eta_CR` = 0.1 the
+  loss surface density comes out 0.22 dex below its default, inside its error. The
+  earlier result that `eta_CR` runs to 0.5 came from fitting the starburst-dominated
+  Ackermann+12 relation.
+- **A reduced χ² of 2 says the model is wrong in shape**, in ways scale factors
+  cannot fix, so the quoted errors are lower bounds:
+  - specific SFR rises too fast with mass: 3.3σ below the main sequence at 1e11 M☉
+    and 2.8σ above at 1e12 M☉;
+  - progenitors of low-mass halos have too many stars at z = 1-2 and those of
+    massive halos too few (+1.7σ to −1.5σ), with an overall +0.3 dex at z = 2;
+  - the mass-metallicity relation is too steep (−1.8σ at 1e11 M☉, +1.1σ at 1e12);
+  - gas fractions are 0.3-0.5 dex below the data at every mass, which the fit
+    absorbs as a −0.42 dex offset, 1.7 times that target's common-mode error.
+- **Slopes in V_vir do not repair the shape** (fit 5). `fire_tdep_slope` = 0.36 ±
+  0.37 is consistent with zero and `fire_eta_M_slope` = −0.60 ± 0.31 steepens the
+  loading mildly; χ² falls only from 52.9 to 47.8 for two more parameters, and the
+  main-sequence, metallicity and gas-fraction residuals stay where they were (the
+  gas-fraction offset grows to −0.50 dex). The specific SFR of a regulator follows
+  its inflow and winds, not its depletion time, so the misfit is one of timing:
+  dwarfs form their stars too early and massive halos are not quenched.
+- **Redshift dependence alone helps but is not the answer** (fit 6): χ² falls to
+  30.8 with the mass loading rising as (1 + z)^3.4±1.1, but the main sequence is
+  still 2.2σ low at 1e11 M☉ and 2.4σ high at 1e12 M☉.
+- **With a black hole everything fits** (fit 7): χ² = 16.9 over 31 points and 11
+  parameters, no residual beyond 1.5σ. The extra redshift powers then go to zero
+  (0.9 ± 0.9 on the mass loading, 0.0 ± 0.2 on the wind speed): the black hole, not
+  redshift evolution, was what the data asked for. What remains significant is a
+  flatter depletion time, t_dep ∝ V_vir^(−3 + 1.6±0.4) relative to FIRE-2, and a
+  steeper mass loading (slope −1.4 ± 0.7). The fitted values:
+
+  | parameter | value | 1σ |
+  |---|---|---|
+  | `fire_vB_scale` | 0.53 | 0.07 dex |
+  | `fire_eta_M_scale` | 2.7 | 0.19 dex |
+  | `fire_tdep_scale` | 0.71 | 0.22 dex |
+  | `fire_tdep_slope` | 1.59 | 0.37 |
+  | `fire_eta_M_slope` | −1.41 | 0.71 |
+  | `fire_eta_M_zslope` | 0.92 | 0.92 |
+  | `fire_vB_zslope` | 0.00 | 0.24 |
+  | `y_SN` | 0.022 | 0.12 dex |
+  | `Sigma_crit_CR` | 0.031 | 0.30 dex |
+  | `f_BH` | 1.8e-4 | 0.72 dex |
+  | `eps_AGN` | 0.0099 | 0.72 dex |
+
+  It gives black holes of 10^6.0, 10^7.1 and 10^7.5 M☉ at 3e11, 1e12 and 2e12 M☉
+  (target: 10^6.7±0.7 at 1e12 M☉, the late-type relation of Greene+20 at M★ = 3e10
+  M☉), P_cr/P_th of 0.1 in the CGM at 1e12 M☉ and above and 1-2 at 1e11-3e11 M☉, and
+  a yield and CR loss surface density within their priors of the defaults.
+- Caveats on fit 7: `f_BH` and `eps_AGN` are each uncertain by 0.7 dex (their product
+  sets the heating; one black-hole mass barely separates them); gas fractions still
+  sit 0.2-0.3 dex below the data (offset −0.27 dex, at its prior width); the main
+  sequence is fitted at 1e11-1e12 M☉ only and the 2e12 M☉ halo is 0.5 dex above it;
+  the 3e10 M☉ halo is 1.2σ low in M★ and 0.7 dex low in metallicity (not a target
+  there). Errors are local Gaussian estimates.
+- The CGM stays light: 1e10 M☉ at 1e12 M☉, against roughly 1e11 observed. It is not
+  a target.
+
+### How robust fit 7 is
+
+Fit 7 is stored as `presets.FIRE2CR_FIT`, with its targets in
+`presets.fit_targets()`; `fit.evaluate` scores any parameter set against them.
+
+**It is the best minimum found, not the only one.** Four fits from random starting
+points (0.35 dex scatter on the scales, slopes drawn between −1.5 and 1.5) all
+converged, on exact Jacobians, to a different solution:
+
+| | χ² | mass loading | wind speed | depletion time | yield | `f_BH` | `eps_AGN` |
+|---|---|---|---|---|---|---|---|
+| fit 7 (from the defaults) | 16.9 | × 2.7 | × 0.52 | × 0.71 | 0.022 | 1.8e-4 | 0.0099 |
+| two random starts | 20.5 | × 0.1 (bound) | × 0.46 | × 0.47 | 0.010 | 7.7e-4 | 0.0030 |
+| two random starts | 23.3 | × 0.1 (bound) | × 0.65 | × 0.40 | 0.010 | 6e-4 | 0.0031 |
+
+The alternative has almost no mass loading, half the metal yield and a black hole
+four times more massive, for Δχ² of 4 to 6. The data therefore do not decide between
+"metals are ejected" and "fewer metals are made", nor between feedback from winds and
+from the black hole; the parameter values of fit 7 are one consistent set, not a
+measurement. A fifth start did not finish (its solves failed and it fell back to
+finite differences).
+
+**Leave one relation out, refit, predict it** (χ² of the held-out relation with its
+own best offset; in brackets, its χ² in fit 7; three of the five refits stopped at
+the limit of 80 evaluations instead of converging):
+
+| held out | χ² | residuals [dex] | predicted? |
+|---|---|---|---|
+| mass-metallicity | 4.3 (3.0) | −0.30, −0.05, +0.08 | yes |
+| main sequence | 4.5 (2.3) | +0.04, +0.22, +0.32 | yes, within the 0.25 dex common-mode error |
+| gas fractions | 10.8 (2.7) | −0.15, −0.42, −0.52, −0.47 | no: too gas-poor by 0.4 dex |
+| stellar masses at z = 0.5, 1, 2 | 52 (4.2) | up to +0.7 at z = 2 | no: stars form too early |
+| γ-rays | 3.0 (2.2) | −0.09, +0.15, +0.02 | yes |
+
+The z = 0 relations alone do not fix the star-formation history, which is what
+sapphire reports as well; the stellar masses at z > 0 are the constraint that does.
+
+**Assumptions held fixed** (fit 7 parameters, no refit; χ² over the same 31 points):
+
+| change | χ² |
+|---|---|
+| none | 16.7 |
+| start at z = 8 / z = 15 | 16.3 / 17.7 |
+| start from seeds instead of a full CGM | 19.6 |
+| `c_NFW` = 7 / 13 (default 10) | 19.9 / 38.3 |
+| `eta_CR` = 0.05 / 0.2 (default 0.1) | 16.5 / 38.3 |
+| `kappa_CR` × 10 / ÷ 10 | 24.7 / 27.4 |
+| seven halos between the fitted ones (40 points) | 17.4 |
+
+The fit does not depend on the start redshift or on which five halos were used, and
+only weakly on the initial CGM. It does depend on the halo concentration and on the
+cosmic-ray injection and diffusivity, none of which was fitted; the gas fraction and
+the main sequence are what respond. Whether the data prefer a model with cosmic rays
+needs a refit without them, which has not been run.
+
+Earlier black-hole fits (before the anchor correction, to M★(z = 0) only, over 1e10
+to 3e12 M☉): `f_BH` = 1.8e-4 (± 0.44 dex) with cosmic rays and 2.6e-4 (± 0.28 dex)
+without, giving 5e6 and 7e6 M☉ black holes at 1e12 M☉.
+
+### Gradients
+
+Forward- and reverse-mode gradients agree with finite differences to 0.1-3% for
+`fire2` with and without cosmic rays from 1e10 to 3e12 M☉. The solver evaluates the
+rates on a bounded state (`STATE_BOUND`): where the cooling tables begin (z ≈ 9) an
+iteration of the implicit solve can diverge to states of 1e151 M☉, and although such
+a step is rejected, a non-finite rate in it would break the derivatives of the whole
+solve. Where the solver still cannot differentiate a point, the fit takes that one
+Jacobian by central differences, warns, and reports it in `FitResult.jacobian`; fits
+1 to 7 above used the exact Jacobian throughout.
 
 ## Install
 
 ```bash
-pip install -e .            # numpy, jax, diffrax, h5py
+pip install -e .            # numpy, scipy, jax, diffrax, h5py
 pip install -e ".[figures,test]"
 ```
 
@@ -279,8 +415,17 @@ f = lambda eta: solve(1e12, 6.0, params={"eta_E_A": eta}, n_save=2)["M_star"][-1
 dM_deta = jax.grad(f)(0.1)
 ```
 
-All parameters and their defaults are in `gas_regulator/parameters.py`; unknown
-keys raise an error. Set `JAX_REGULATOR_MAX_CORES` to cap the CPU threads.
+All parameters and their defaults are in `gas_regulator/parameters.py`. Unknown
+keys, values outside a parameter's hard range, and switches that the chosen model
+could only ignore raise an error. `model` is one of `baseline`, `hybrid`, `turb`,
+`turbcr`, `fire2`, `fire2cr`; `enable_turbulence` and `enable_cosmic_rays` extend
+`hybrid` and `fire2` to the same models. Every model returns the same keys; a
+reservoir a model does not have is zero.
+
+Without the full Wiersma+09 table set (the directory `data/cooling_tables/CoolingTables`
+or `GAS_REGULATOR_COOLING_TABLES`), cooling uses the bundled z = 0 table at every
+redshift, and a run from z > 0 says so in a warning. Every number in this README
+was computed with the full set. Set `JAX_REGULATOR_MAX_CORES` to cap the CPU threads.
 
 ## Figures
 
@@ -298,13 +443,16 @@ pytest -m "not slow"    # seconds
 pytest                  # full suite, several minutes
 ```
 
-`tools/mutate_gate.py` breaks the model's right-hand side one line at a time and
-checks that the equation tests fail; CI requires at least 80% of the breaks to be
-caught (currently all 101 are):
+`tests/test_golden.py` pins every exchange term and time derivative of all six
+models, with and without the optional physics, to 1e-9; a refactor must leave them
+unchanged. `tools/mutate_gate.py` breaks the model's right-hand side one line at a
+time and checks that the equation tests fail; CI requires at least 80% of the
+breaks to be caught:
 
 ```bash
-python tools/mutate_gate.py --file gas_regulator/physics.py --lines 38-268 \
-    --max-mutants 200 --cmd "pytest -q -x tests/test_equations.py"
+python tools/mutate_gate.py --file gas_regulator/physics.py \
+    --functions derivatives,floor_state --max-mutants 50 \
+    --cmd "pytest -q -x tests/test_equations.py -m 'not slow'"
 ```
 
 ## References

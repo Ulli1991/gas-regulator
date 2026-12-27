@@ -70,14 +70,17 @@ default_params = {
 
     # fire2: multipliers on the FIRE-2 fits of t_dep, eta_M and v_B; extra power-law
     # slopes in V_vir on t_dep and eta_M, as (V_vir / fire_slope_pivot [km/s])^slope
-    # (0 keeps the FIRE-2 slopes); and the time [Gyr] and rate [1/Gyr] at which the
-    # eddy scale drops from R_vir to R_max
+    # (0 keeps the FIRE-2 slopes); extra powers of (1 + z) on eta_M and v_B (0 keeps
+    # the FIRE-2 redshift dependence; the scales then apply at z = 0); and the time
+    # [Gyr] and rate [1/Gyr] at which the eddy scale drops from R_vir to R_max
     "fire_tdep_scale": 1.0,
     "fire_eta_M_scale": 1.0,
     "fire_vB_scale": 1.0,
     "fire_tdep_slope": 0.0,
     "fire_eta_M_slope": 0.0,
     "fire_slope_pivot": 125.0,
+    "fire_eta_M_zslope": 0.0,
+    "fire_vB_zslope": 0.0,
     "fire_Rturb_pivot": 7.0,
     "fire_Rturb_slope": 2.0,
 

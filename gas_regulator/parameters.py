@@ -158,16 +158,16 @@ def split_params(params=None):
         raise ValueError("model must be 'baseline', 'hybrid' or 'fire2', "
                          f"got {full['model']!r}")
     if full["model"] == "fire2":
-        if full["enable_cosmic_rays"] or full["use_nfw_timescales"]:
-            raise ValueError("the fire2 model has no cosmic-ray or timescale options")
-        model = "fire2"
+        if full["use_nfw_timescales"]:
+            raise ValueError("the fire2 model always uses the NFW timescales")
+        model = "fire2cr" if full["enable_cosmic_rays"] else "fire2"
     elif full["enable_cosmic_rays"]:
         model = "turbcr"
     elif full["enable_turbulence"]:
         model = "turb"
     else:
         model = full["model"]
-    if model == "fire2":
+    if model.startswith("fire2"):
         full = {**default_params, **FIRE2_DEFAULTS, **params}
     elif model != "baseline":
         full = {**default_params, **HYBRID_DEFAULTS, **params}

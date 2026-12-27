@@ -68,7 +68,7 @@ def test_unknown_parameters_are_rejected():
     with pytest.raises(ValueError, match="cooling"):
         split_params({"cooling": "tabulated"})
     with pytest.raises(ValueError, match="fire2"):
-        split_params({"model": "fire2", "enable_cosmic_rays": True})
+        split_params({"model": "fire2", "use_nfw_timescales": True})
 
 
 @pytest.mark.parametrize("flags,model,ts", [
@@ -79,6 +79,7 @@ def test_unknown_parameters_are_rejected():
     (dict(enable_cosmic_rays=True), "turbcr", False),
     (dict(model="fire2"), "fire2", False),
     (dict(model="fire2", enable_turbulence=True), "fire2", False),
+    (dict(model="fire2", enable_cosmic_rays=True), "fire2cr", False),
 ])
 def test_flags_select_the_model(flags, model, ts):
     assert split_params(flags)[1:3] == (model, ts)

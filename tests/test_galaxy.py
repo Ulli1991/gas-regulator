@@ -15,14 +15,15 @@ C = 2.998e10
 FLAGS = {"baseline": {"model": "baseline"}, "hybrid": {"model": "hybrid"},
          "turb": {"enable_turbulence": True},
          "turbcr": {"enable_turbulence": True, "enable_cosmic_rays": True},
-         "fire2": {"model": "fire2"}}
+         "fire2": {"model": "fire2"},
+         "fire2cr": {"model": "fire2", "enable_cosmic_rays": True}}
 ON = dict(wind_escape=0.8, wind_escape_slope=3.0, f_BH=2e-3, M_halo_BH=3e11 * M_SUN,
           BH_switch_slope=1.5, eps_r=0.08, eps_AGN=4e-3, f_CR_AGN=0.25, eta_Z=0.3)
 
 
 def evaluate(model, z, s, **params):
     theta = split_params({**FLAGS[model], **params})[0]
-    fn = fire2.fluxes if model == "fire2" else physics.fluxes
+    fn = fire2.fluxes if model.startswith("fire2") else physics.fluxes
     f = fn(z, s, s["M_halo"], theta, model=model, cooling="simple")
     f = {k: float(v) for k, v in f.items()}
     d = {k: float(v) for k, v in physics.derivatives(f, theta, model).items()}
@@ -109,7 +110,7 @@ def test_wind_escape_follows_the_termination_shock(model):
         assert rel(f["dM_wind_esc"], share * dM) < 1e-9
         assert rel(f["dE_wind_th"] + f["dE_wind_kin"], (1 - share) * dE) < 1e-9
         assert rel(f["dE_wind_esc"], share * dE) < 1e-9
-        metals = off["dMZ_wind"] + (0.0 if model == "fire2" else off["dMZ_yield_CGM"])
+        metals = off["dMZ_wind"] + (0.0 if model.startswith("fire2") else off["dMZ_yield_CGM"])
         assert rel(f["dMZ_wind_esc"], share * metals) < 1e-9
         seen.append(share)
     assert max(seen) > 1.2 * min(seen), "draws must span different escape shares"
@@ -144,7 +145,7 @@ def test_black_hole_accretion_and_heating(model):
         assert rel(d["M_BH"], 0.92 * acc) < 1e-12
         assert abs(d["M_ISM"] - (d0["M_ISM"] - acc)) < 1e-10 * f["dM_cool"]
         L = 4e-3 * acc * C ** 2
-        f_cr = 0.25 if model == "turbcr" else 0.0
+        f_cr = 0.25 if model in ("turbcr", "fire2cr") else 0.0
         assert rel(f["dE_AGN_th"], (1 - f_cr) * L) < 1e-12
         assert abs(f["dE_AGN_CR"] - f_cr * L) <= 1e-12 * L
         assert abs(d["E_th"] - d0["E_th"] - (1 - f_cr) * L) < 1e-9 * (L + abs(d0["E_th"]))
@@ -191,14 +192,14 @@ def test_off_by_default(model):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("model", ["hybrid", "turbcr", "fire2"])
+@pytest.mark.parametrize("model", ["hybrid", "turbcr", "fire2", "fire2cr"])
 def test_integrated_run(model):
     """A 1e12 Msun halo with wind escape and a black hole: baryons are conserved
     over the run, the hole grows, and the gas disc ends at a few kpc."""
     params = {**FLAGS[model], "wind_escape": 1.0, "f_BH": 1e-4}
     r = run_single_halo(1e12, 6.0, params=params, n_save=200, rtol=1e-8, atol=1e-8)
     theta = split_params(params)[0]
-    fn = fire2.fluxes if model == "fire2" else physics.fluxes
+    fn = fire2.fluxes if model.startswith("fire2") else physics.fluxes
     t = r["time"] * 3.156e16
     rows = []
     for i in range(len(t)):

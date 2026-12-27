@@ -15,6 +15,7 @@ the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 | `hybrid` | Baseline masses and energy, plus an ISM metal reservoir: a share `eta_Z` of the yield goes to the CGM, the rest to the ISM, and winds carry ISM metals. Default `y_SN = 0.033`. |
 | `turb` | `hybrid` with the CGM energy split into thermal and turbulent parts. Inspired by Pandya et al. (2023) but not that model: the closures (outflow time, preventive feedback, cooling integral, wind energy, metals) remain those of the baseline. |
 | `turbcr` | `turb` plus a cosmic-ray energy reservoir (see Cosmic rays below). Not taken from either paper. |
+| `fire2` + `enable_cosmic_rays` | The `fire2` closures with the same cosmic-ray reservoir (`fire2cr`). |
 | `fire2` | Pandya et al. (2023) as published: thermal and turbulent CGM energy with the paper's closures and its fits to the FIRE-2 simulations for the depletion time, wind mass loading and specific energy, inflow metallicity, preventive feedback, thermal fractions and eddy scale. Ignores the `eta_*` loadings. |
 
 Select with `params={"model": "baseline" | "hybrid" | "fire2"}`; `enable_turbulence=True`
@@ -126,6 +127,11 @@ the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way
 more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
 `L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
 Treat the CR results at this mass as bounded by the last two rows.
+
+On the `fire2` closures (`model="fire2", enable_cosmic_rays=True`) the same reservoir
+lowers the z = 0 stellar mass by 4%, 16% and 26% at 1e10, 1e11 and 1e12 M☉. There the
+1e12 M☉ halo ends with `P_cr / P_th` = 1.1, loses 8% of its CR energy in the galaxy
+and has `L_gamma / SFR` = 7e38 erg/s per M☉/yr, close to the Milky Way's.
 
 Not included: adiabatic work on the growing halo, and CRs from structure
 formation. There is no published

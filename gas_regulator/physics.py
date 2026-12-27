@@ -41,7 +41,7 @@ from .constants import C_LIGHT, GYR, K_B, KPC, M_P, M_SUN, MU, MU_H, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2")
+MODELS = ("baseline", "hybrid", "turb", "turbcr", "fire2", "fire2cr")
 FOUNTAIN_KEYS = ("M_fount", "M_Z_fount")
 STATE_KEYS = {
     "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
@@ -50,6 +50,8 @@ STATE_KEYS = {
     "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
                "M_Z_CGM", "M_Z_ISM"),
     "fire2": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
+    "fire2cr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
+                "M_Z_CGM", "M_Z_ISM"),
 }
 EXTRA_KEYS = ("M_BH", "J_ISM")
 STATE_KEYS = {m: keys + FOUNTAIN_KEYS + EXTRA_KEYS for m, keys in STATE_KEYS.items()}

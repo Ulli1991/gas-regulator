@@ -324,6 +324,61 @@ In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN`
 - The CGM stays light: 1e10 M☉ at 1e12 M☉, against roughly 1e11 observed. It is not
   a target.
 
+### How robust fit 7 is
+
+Fit 7 is stored as `presets.FIRE2CR_FIT`, with its targets in
+`presets.fit_targets()`; `fit.evaluate` scores any parameter set against them.
+
+**It is the best minimum found, not the only one.** Four fits from random starting
+points (0.35 dex scatter on the scales, slopes drawn between −1.5 and 1.5) all
+converged, on exact Jacobians, to a different solution:
+
+| | χ² | mass loading | wind speed | depletion time | yield | `f_BH` | `eps_AGN` |
+|---|---|---|---|---|---|---|---|
+| fit 7 (from the defaults) | 16.9 | × 2.7 | × 0.52 | × 0.71 | 0.022 | 1.8e-4 | 0.0099 |
+| two random starts | 20.5 | × 0.1 (bound) | × 0.46 | × 0.47 | 0.010 | 7.7e-4 | 0.0030 |
+| two random starts | 23.3 | × 0.1 (bound) | × 0.65 | × 0.40 | 0.010 | 6e-4 | 0.0031 |
+
+The alternative has almost no mass loading, half the metal yield and a black hole
+four times more massive, for Δχ² of 4 to 6. The data therefore do not decide between
+"metals are ejected" and "fewer metals are made", nor between feedback from winds and
+from the black hole; the parameter values of fit 7 are one consistent set, not a
+measurement. A fifth start did not finish (its solves failed and it fell back to
+finite differences).
+
+**Leave one relation out, refit, predict it** (χ² of the held-out relation with its
+own best offset; in brackets, its χ² in fit 7; three of the five refits stopped at
+the limit of 80 evaluations instead of converging):
+
+| held out | χ² | residuals [dex] | predicted? |
+|---|---|---|---|
+| mass-metallicity | 4.3 (3.0) | −0.30, −0.05, +0.08 | yes |
+| main sequence | 4.5 (2.3) | +0.04, +0.22, +0.32 | yes, within the 0.25 dex common-mode error |
+| gas fractions | 10.8 (2.7) | −0.15, −0.42, −0.52, −0.47 | no: too gas-poor by 0.4 dex |
+| stellar masses at z = 0.5, 1, 2 | 52 (4.2) | up to +0.7 at z = 2 | no: stars form too early |
+| γ-rays | 3.0 (2.2) | −0.09, +0.15, +0.02 | yes |
+
+The z = 0 relations alone do not fix the star-formation history, which is what
+sapphire reports as well; the stellar masses at z > 0 are the constraint that does.
+
+**Assumptions held fixed** (fit 7 parameters, no refit; χ² over the same 31 points):
+
+| change | χ² |
+|---|---|
+| none | 16.7 |
+| start at z = 8 / z = 15 | 16.3 / 17.7 |
+| start from seeds instead of a full CGM | 19.6 |
+| `c_NFW` = 7 / 13 (default 10) | 19.9 / 38.3 |
+| `eta_CR` = 0.05 / 0.2 (default 0.1) | 16.5 / 38.3 |
+| `kappa_CR` × 10 / ÷ 10 | 24.7 / 27.4 |
+| seven halos between the fitted ones (40 points) | 17.4 |
+
+The fit does not depend on the start redshift or on which five halos were used, and
+only weakly on the initial CGM. It does depend on the halo concentration and on the
+cosmic-ray injection and diffusivity, none of which was fitted; the gas fraction and
+the main sequence are what respond. Whether the data prefer a model with cosmic rays
+needs a refit without them, which has not been run.
+
 Earlier black-hole fits (before the anchor correction, to M★(z = 0) only, over 1e10
 to 3e12 M☉): `f_BH` = 1.8e-4 (± 0.44 dex) with cosmic rays and 2.6e-4 (± 0.28 dex)
 without, giving 5e6 and 7e6 M☉ black holes at 1e12 M☉.

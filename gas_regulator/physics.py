@@ -318,11 +318,15 @@ def agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays):
 
 # ---------------------------------------------------------------- fluxes
 def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
-           cooling="wiersma", cooling_table=None):
+           cooling="wiersma", cooling_table=None, halo=None):
     """All exchange terms at redshift z for the CGS state dict ``s``.
 
-    Mass rates are in g/s and energy rates in erg/s.
+    Mass rates are in g/s and energy rates in erg/s. ``halo``, if given, is
+    (dM_halo/dt [g/s], c_NFW) from a tabulated accretion history and replaces the
+    accretion law and the constant concentration.
     """
+    if halo is not None:
+        theta = {**theta, "c_NFW": halo[1]}
     M_halo, M_CGM, M_ISM, M_star = s["M_halo"], s["M_CGM"], s["M_ISM"], s["M_star"]
     E_th, E_kin, E_CR = s["E_th"], s["E_kin"], s["E_CR"]
     turbulent = model in ("turb", "turbcr")
@@ -338,7 +342,7 @@ def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
     e_vir = K_B * Tvir / MU
     eta_M, eta_E = loadings(M_halo_z0, z, theta)
 
-    dM_halo = halo_accretion(M_halo, z, theta)
+    dM_halo = halo_accretion(M_halo, z, theta) if halo is None else halo[0]
     dE_cool = cooling_rate(rho_0(M_CGM, rvir, theta), rvir, T_CGM, Z_CGM, z, theta,
                            cooling, cooling_table)
     dM_SFR = M_ISM / t_dep(M_star, z, theta)

@@ -175,6 +175,35 @@ Not included: an Eddington limit or seed for the black hole, any effect of the
 escaped wind on later accretion, and a star formation law that uses the disc's
 surface density.
 
+## Accretion histories and initial conditions
+
+By default a halo grows by a smooth accretion law. `solve`, `run_single_halo` and
+`run_halo_grid` also take `history=`, a table of halo mass (and optionally
+concentration) against redshift, for example a smoothed main-progenitor branch of a
+merger tree. `gas_regulator.histories` tabulates the law itself and draws histories
+with a smooth random factor on the accretion rate; that scatter model is a stand-in
+without calibration.
+
+```python
+from gas_regulator import histories, run_halo_grid
+h = histories.sample_histories(1e11, z_start=10.0, n_halo=24, sigma=0.5)
+out = run_halo_grid(history=h, params={"model": "fire2", "f_CGM_init": 1.0})
+```
+
+The z = 0 stellar mass depends on where a run starts and on what the halo holds
+then. Small seeds (`f_CGM_init = 0`) and a full baryon share (`f_CGM_init = 1`)
+bracket the answer and converge as the start moves earlier (full cooling tables):
+
+| `fire2`, M★ at z = 0 from seeds / full CGM | start z = 3 | z = 6 | z = 10 | z = 15 |
+|---|---|---|---|---|
+| 1e10 M☉ | 1.7e6 / 2.1e7 | 3.5e6 / 1.4e7 | 4.9e6 / 9.2e6 | 5.5e6 / 7.4e6 |
+| 1e11 M☉ | 5.5e8 / 1.0e9 | 6.7e8 / 7.6e8 | 6.9e8 / 7.1e8 | 6.9e8 / 7.0e8 |
+| 1e12 M☉ | 4.9e10 / 5.7e10 | 5.2e10 / 5.2e10 | 5.2e10 / 5.2e10 | 5.2e10 / 5.2e10 |
+
+So start at z ≥ 10: the result is then fixed to 1% at 1e11 M☉ and above, and to about
+30% at 1e10 M☉. The `baseline` model behaves the same way (21% at 1e10 M☉ from
+z = 15).
+
 ## Install
 
 ```bash

@@ -255,17 +255,19 @@ def closure(s, *, M_halo, rvir, c_NFW, dM_gross, z, t_dep, eta_M, v_B, Z_in, f_p
 
 
 def fluxes(z, s, M_halo_z0, theta, *, cooling="wiersma", cooling_table=None,
-           model="fire2", **_):
+           model="fire2", halo=None, **_):
     """``closure`` with the FIRE-2 fits, for a halo growing by the accretion law of
     the other models."""
     M_halo = s["M_halo"]
+    if halo is not None:        # tabulated accretion history: (dM/dt, c_NFW)
+        theta = {**theta, "c_NFW": halo[1]}
     rvir = r_vir(M_halo, z, theta)
     v_vir = jnp.sqrt(G * M_halo / rvir)
     _, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
     fit = fire2_fits(v_vir, z, age_of_z(z), rvir, r_max)
     return closure(
         s, M_halo=M_halo, rvir=rvir, c_NFW=theta["c_NFW"],
-        dM_gross=halo_accretion(M_halo, z, theta), z=z,
+        dM_gross=halo_accretion(M_halo, z, theta) if halo is None else halo[0], z=z,
         t_dep=theta["fire_tdep_scale"] * fit["t_dep"],
         eta_M=theta["fire_eta_M_scale"] * fit["eta_M"],
         v_B=theta["fire_vB_scale"] * fit["v_B"], Z_in=fit["Z_in"],

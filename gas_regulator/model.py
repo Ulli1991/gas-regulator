@@ -72,19 +72,24 @@ def flux_function(model):
     return fire2.fluxes if model.startswith("fire2") else fluxes
 
 
-def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table):
-    theta, M_halo_z0, e_unit = args
+def _vector_field(t, y, args, *, model, use_nfw_ts, cooling, cooling_table,
+                  tabulated=False):
+    theta, M_halo_z0, e_unit, hist = args
     s = floor_state(_unpack(y, model, e_unit))
+    halo = None
+    if tabulated:       # dM/dt = M dlnM/dt and c_NFW, linear in time between nodes
+        t_grid, dlnM_dt, c_grid = hist
+        halo = (s["M_halo"] * jnp.interp(t, t_grid, dlnM_dt), jnp.interp(t, t_grid, c_grid))
     f = flux_function(model)(z_of_t(t), s, M_halo_z0, theta, model=model,
                              use_nfw_ts=use_nfw_ts, cooling=cooling,
-                             cooling_table=cooling_table)
+                             cooling_table=cooling_table, halo=halo)
     d = derivatives(f, theta, model)
     units = _units(model, e_unit)
     return jnp.stack([d[k] / units[k] for k in STATE_KEYS[model]])
 
 
-def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
-           model, use_nfw_ts, cooling, cooling_table, max_steps):
+def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hist, *,
+           model, use_nfw_ts, cooling, cooling_table, max_steps, tabulated):
     s0 = initial_state(M_halo_init, z_start, theta)
     # energies are evolved in units of the initial specific virial energy times Msun,
     # so every non-zero component starts at >~ 1 and one atol serves them all
@@ -95,13 +100,14 @@ def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
 
     def vf(t, y, args):
         return _vector_field(t, y, args, model=model, use_nfw_ts=use_nfw_ts,
-                             cooling=cooling, cooling_table=cooling_table)
+                             cooling=cooling, cooling_table=cooling_table,
+                             tabulated=tabulated)
 
     ts = age_of_z(save_z)
     t0, t1 = age_of_z(z_start), ts[-1]
     sol = diffrax.diffeqsolve(
         diffrax.ODETerm(vf), diffrax.Kvaerno5(), t0=t0, t1=t1, dt0=(t1 - t0) * 1e-3,
-        y0=y0, args=(theta, M_halo_z0, e_unit), saveat=diffrax.SaveAt(ts=ts),
+        y0=y0, args=(theta, M_halo_z0, e_unit, hist), saveat=diffrax.SaveAt(ts=ts),
         stepsize_controller=diffrax.PIDController(rtol=rtol, atol=atol, dtmax=dtmax),
         max_steps=max_steps, throw=False)
     state = _unpack(sol.ys, model, e_unit)
@@ -109,14 +115,38 @@ def _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, *,
 
 
 @cache
-def _compiled(model, use_nfw_ts, cooling, cooling_table, max_steps, batched):
-    def fn(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax):
+def _compiled(model, use_nfw_ts, cooling, cooling_table, max_steps, batched, tabulated):
+    def fn(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax, hist):
         return _solve(M_halo_z0, M_halo_init, z_start, save_z, theta, rtol, atol, dtmax,
-                      model=model, use_nfw_ts=use_nfw_ts, cooling=cooling,
-                      cooling_table=cooling_table, max_steps=max_steps)
-    if batched:
-        fn = jax.vmap(fn, in_axes=(0, 0, None, None, None, None, None, None))
+                      hist, model=model, use_nfw_ts=use_nfw_ts, cooling=cooling,
+                      cooling_table=cooling_table, max_steps=max_steps,
+                      tabulated=tabulated)
+    if batched:     # one time grid for the batch; rates and concentrations per halo
+        fn = jax.vmap(fn, in_axes=(0, 0, None, None, None, None, None, None,
+                                   (None, 0, 0)))
     return jax.jit(fn)
+
+
+def _history_arrays(history, theta):
+    """(z_start, M_z0 [g], M_init [g], (t_grid, dlnM/dt, c_NFW)) of a tabulated
+    accretion history: a dict with ``z`` (descending), ``M_halo`` [Msun] of shape (n,)
+    or (n_halo, n), and optionally ``c_NFW`` of the same shape (default: the
+    ``c_NFW`` parameter). The rate at each node is the centred difference of ln M in
+    cosmic time (one-sided at the ends), never negative."""
+    z = jnp.asarray(history["z"], dtype=jnp.float64)
+    M = jnp.asarray(history["M_halo"], dtype=jnp.float64) * M_SUN
+    if z.ndim != 1 or z.shape[0] < 3 or M.shape[-1] != z.shape[0]:
+        raise ValueError("history needs z of shape (n >= 3,) and M_halo of shape (..., n)")
+    if not bool(jnp.all(jnp.diff(z) < 0)):
+        raise ValueError("history redshifts must be strictly descending")
+    t, lnM = age_of_z(z), jnp.log(M)
+    inner = (lnM[..., 2:] - lnM[..., :-2]) / (t[2:] - t[:-2])
+    first = (lnM[..., 1:2] - lnM[..., :1]) / (t[1] - t[0])
+    last = (lnM[..., -1:] - lnM[..., -2:-1]) / (t[-1] - t[-2])
+    rate = jnp.maximum(jnp.concatenate([first, inner, last], axis=-1), 0.0)
+    c = jnp.broadcast_to(jnp.asarray(history.get("c_NFW", theta["c_NFW"]),
+                                     dtype=jnp.float64), M.shape)
+    return z[0], M[..., -1], M[..., 0], (t, rate, c)
 
 
 def _prepare(params, cooling_table=None):
@@ -129,8 +159,9 @@ def _prepare(params, cooling_table=None):
     return theta, model, use_ts, cooling, table
 
 
-def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
-          rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None, max_steps=100_000):
+def solve(M_halo_z0=None, z_start=None, z_end=0.0, params=None, *, save_z=None,
+          n_save=60, rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None,
+          max_steps=100_000, history=None):
     """Integrate one halo (or, for an array of M_halo_z0, a batch) from z_start to z_end.
 
     Parameters
@@ -144,6 +175,11 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
         units of the initial virial specific energy times Msun).
     max_step : largest time step [s].
     M_halo_init : halo mass at z_start [Msun]; default from the accretion law.
+    history : tabulated accretion history replacing the accretion law, a dict with
+        ``z`` (descending, ending at z_end), ``M_halo`` [Msun] of shape (n,) or
+        (n_halo, n), and optionally ``c_NFW`` of the same shape. The run starts at
+        its first redshift with its first mass; M_halo_z0, z_start and M_halo_init
+        are then taken from it. See ``gas_regulator.histories``.
 
     Returns
     -------
@@ -154,19 +190,28 @@ def solve(M_halo_z0, z_start, z_end=0.0, params=None, *, save_z=None, n_save=60,
     valid) and ``num_steps``.
     """
     theta, model, use_ts, cooling, table = _prepare(params)
-    M0 = jnp.asarray(M_halo_z0, dtype=jnp.float64) * M_SUN
+    if history is not None:
+        z_start, M0, M_init, hist = _history_arrays(history, theta)
+        if abs(float(history["z"][-1]) - z_end) > 1e-12:
+            raise ValueError("the history must end at z_end")
+    else:
+        M0 = jnp.asarray(M_halo_z0, dtype=jnp.float64) * M_SUN
+        hist = (jnp.zeros(2), jnp.zeros((*M0.shape, 2)), jnp.zeros((*M0.shape, 2)))
     if save_z is None:
         save_z = jnp.linspace(z_start, z_end, n_save)
     save_z = jnp.asarray(save_z, dtype=jnp.float64)
-    if M_halo_init is None:
+    if history is not None:
+        pass
+    elif M_halo_init is None:
         M_init = halo_mass_at(M0, z_start, theta) if M0.ndim == 0 else \
             jax.vmap(halo_mass_at, in_axes=(0, None, None))(M0, z_start, theta)
     else:
         M_init = jnp.broadcast_to(jnp.asarray(M_halo_init, dtype=jnp.float64) * M_SUN,
                                   M0.shape)
     dtmax = jnp.inf if max_step is None else max_step
-    run = _compiled(model, use_ts, cooling, table, int(max_steps), M0.ndim == 1)
-    s, ok, nsteps = run(M0, M_init, z_start, save_z, theta, rtol, atol, dtmax)
+    run = _compiled(model, use_ts, cooling, table, int(max_steps), M0.ndim == 1,
+                    history is not None)
+    s, ok, nsteps = run(M0, M_init, z_start, save_z, theta, rtol, atol, dtmax, hist)
 
     M_CGM = jnp.maximum(s["M_CGM"], 1e-30 * M_SUN)
     M_ISM = jnp.maximum(s["M_ISM"], 1e-30 * M_SUN)
@@ -200,32 +245,39 @@ def _to_numpy(out, model, params, table):
     return res
 
 
-def run_single_halo(M_halo_z0, z_start, z_end=0.0, params=None, n_save=60,
+def run_single_halo(M_halo_z0=None, z_start=None, z_end=0.0, params=None, n_save=60,
                     rtol=1e-6, atol=1e-6, max_step=None, M_halo_init=None,
-                    max_steps=100_000):
+                    max_steps=100_000, history=None):
     """Integrate one halo and return NumPy arrays (masses in Msun, energies in erg,
     metallicities in Z_sun, time in Gyr). Raises ``SolverError`` if the integration
     does not reach z_end. See ``solve`` for the arguments."""
     _, model, _, _, table = _prepare(params)
     out = solve(M_halo_z0, z_start, z_end, params, n_save=n_save, rtol=rtol, atol=atol,
-                max_step=max_step, M_halo_init=M_halo_init, max_steps=max_steps)
+                max_step=max_step, M_halo_init=M_halo_init, max_steps=max_steps,
+                history=history)
     if not bool(out["success"]):
         raise SolverError(
-            f"integration of M_halo(z=0) = {float(M_halo_z0):.3e} Msun from z = {z_start} "
+            f"integration to M_halo = {float(out['M_halo'][-1]):.3e} Msun from "
+            f"z = {float(out['redshift'][0])} "
             f"stopped after {int(out['num_steps'])} steps (max_steps = {max_steps})")
     return _to_numpy(out, model, params, table)
 
 
-def run_halo_grid(M_halo_z0, z_start, z_end=0.0, params=None, n_save=2,
-                  rtol=1e-6, atol=1e-6, max_step=None, max_steps=100_000):
+def run_halo_grid(M_halo_z0=None, z_start=None, z_end=0.0, params=None, n_save=2,
+                  rtol=1e-6, atol=1e-6, max_step=None, max_steps=100_000, history=None):
     """Integrate a 1D array of halo masses in one vmapped solve.
 
     Returns NumPy arrays of shape (n_halo, n_save). Halos whose integration failed
     have ``success`` False and NaN in every other field.
     """
     _, model, _, _, table = _prepare(params)
-    out = solve(np.atleast_1d(M_halo_z0), z_start, z_end, params, n_save=n_save,
-                rtol=rtol, atol=atol, max_step=max_step, max_steps=max_steps)
+    if history is not None:
+        history = {**history, "M_halo": np.atleast_2d(history["M_halo"])}
+        if "c_NFW" in history:
+            history["c_NFW"] = np.broadcast_to(history["c_NFW"], history["M_halo"].shape)
+    out = solve(None if history is not None else np.atleast_1d(M_halo_z0), z_start, z_end,
+                params, n_save=n_save, rtol=rtol, atol=atol, max_step=max_step,
+                max_steps=max_steps, history=history)
     res = _to_numpy(out, model, params, table)
     bad = ~res["success"]
     for k, v in res.items():

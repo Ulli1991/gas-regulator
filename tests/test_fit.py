@@ -1,4 +1,6 @@
 """The fitting layer: targets, residual definition, observables and parameter recovery."""
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from conftest import M_SUN, rel
@@ -265,3 +267,46 @@ def test_evaluate_agrees_with_the_fit_residuals_at_the_best_offsets():
             assert chi2(off) > ev["chi2"]
     first = ev["per_target"][T[0].name]
     assert np.allclose(first["pulls"], first["residuals"] / T[0].sigmas)
+
+
+def test_failed_halos_count_the_same_in_residuals_and_evaluate():
+    """A halo whose integration failed is FAILURE_PULL sigma off in both, whatever
+    the offset, and does not enter the offset."""
+    T = [fit.smhm_target([1e11, 1e12]), fit.main_sequence_target([1e11, 1e12])]
+    kw = dict(z_start=3.0, max_steps=5)
+    ev = fit.evaluate(T, {"model": "fire2"}, **kw)
+    ms = ev["per_target"][T[1].name]
+    assert np.all(ms["pulls"] == fit.FAILURE_PULL) and np.all(np.isnan(ms["residuals"]))
+    assert ms["offset"] == 0.0 and ev["chi2"] == 4 * fit.FAILURE_PULL ** 2
+    r = np.asarray(fit.residuals(np.zeros(0), (), T, {"model": "fire2"}, offsets=[0.3], **kw))
+    assert np.all(r[:4] == fit.FAILURE_PULL) and rel(r[4], 0.3 / T[1].sigma_sys) < 1e-12
+
+
+def test_jacobian_fallback_is_announced_and_other_errors_propagate(monkeypatch):
+    """A RuntimeError from the solver's derivative gives central differences for that
+    Jacobian, with a warning; any other exception is a bug and is not swallowed."""
+    T = [fit.Target("toy", "M_star", (1e11,), (10.0,), 0.1)]
+    calls = {"n": 0}
+
+    def toy_predict(M, params, z_start, z=0.0, **kw):
+        calls["n"] += 1
+        x = jnp.asarray(params["eta_M_norm"])
+        if isinstance(x, jax.core.Tracer) and calls["fail"] == "runtime":
+            raise RuntimeError("linear solver received non-finite input")
+        if calls["fail"] == "key":
+            raise KeyError("a programming error")
+        return {"M_star": jnp.reshape(1e9 * x ** 2, (1, 1)),
+                "success": jnp.ones((1, 1), dtype=bool)}
+
+    monkeypatch.setattr(fit, "predict", toy_predict)
+    calls["fail"] = "runtime"
+    with pytest.warns(UserWarning, match="exact Jacobian failed"):
+        out = fit.fit(T, {"eta_M_norm": (0.1, 100.0)}, {"eta_M_norm": 1.0})
+    assert out.jacobian == "finite differences"
+    assert rel(out.best["eta_M_norm"], np.sqrt(10.0)) < 1e-4
+    calls["fail"] = None
+    out = fit.fit(T, {"eta_M_norm": (0.1, 100.0)}, {"eta_M_norm": 1.0})
+    assert out.jacobian == "exact" and rel(out.best["eta_M_norm"], np.sqrt(10.0)) < 1e-6
+    calls["fail"] = "key"
+    with pytest.raises(KeyError):
+        fit.fit(T, {"eta_M_norm": (0.1, 100.0)}, {"eta_M_norm": 1.0})

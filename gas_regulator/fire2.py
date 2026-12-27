@@ -146,7 +146,11 @@ def cgm_profile(M_CGM, E_th, rvir, alpha_n, r0_fraction):
 
 def cooling_rate(n0, T0, Z, z, rvir, alpha_n, r0_fraction, theta, cooling, cooling_table):
     """Edot_cool = int 4 pi r^2 n(r)^2 Lambda dr over the profile (their Eq. 24), by
-    Gauss-Legendre quadrature in ln r. Lambda is zero above z = 8.989."""
+    Gauss-Legendre quadrature in ln r. The tabulated Lambda is zero above z = 8.989.
+
+    The tables hold Lambda / n_H^2 and are multiplied here by the total particle
+    density squared, n^2 = 5.1 n_H^2. That is the paper's Eq. 24 as printed, and is
+    deliberate."""
     ln0 = jnp.log(r0_fraction)
     u = 0.5 * (_GL_X + 1.0) * (0.0 - ln0) + ln0         # ln(r / R_vir)
     x = jnp.exp(u)
@@ -156,7 +160,7 @@ def cooling_rate(n0, T0, Z, z, rvir, alpha_n, r0_fraction, theta, cooling, cooli
     else:
         nH = n * MU_P23 / (M_P / 0.75)
         lam = get_table(cooling_table).cooling(T0 * jnp.ones_like(n), nH, Z, z)
-    lam = jnp.where(z > Z_TABLE_MAX, 0.0, lam)
+        lam = jnp.where(z > Z_TABLE_MAX, 0.0, lam)
     integrand = 4.0 * jnp.pi * (rvir * x) ** 3 * n ** 2 * lam       # per d ln r
     return jnp.maximum(0.5 * (0.0 - ln0) * jnp.sum(_GL_W * integrand), 0.0)
 

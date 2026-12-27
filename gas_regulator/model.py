@@ -4,6 +4,7 @@
 parameter, the halo mass or the redshifts, and vmapped. ``run_single_halo`` and
 ``run_halo_grid`` wrap it and return NumPy results in solar units.
 """
+import warnings
 from functools import cache
 
 import diffrax
@@ -239,6 +240,12 @@ def solve(M_halo_z0=None, z_start=None, z_end=None, params=None, *, save_z=None,
     """
     theta, model, use_ts, cooling, table = _prepare(params)
     z_end = _check_inputs(M_halo_z0, z_start, z_end, save_z, history)
+    if (table is not None and not get_table(table).redshift_dependent
+            and (_concrete(z_start) is None or history is not None or z_start > 0)):
+        warnings.warn(
+            f"cooling uses the single z = 0 table {table} at every redshift; point "
+            "GAS_REGULATOR_COOLING_TABLES or the 'cooling_table' parameter at the "
+            "full Wiersma+09 set for redshift-dependent cooling", stacklevel=2)
     if history is not None:
         z_start, M0, M_init, hist = _history_arrays(history, theta)
         if abs(float(history["z"][-1]) - z_end) > 1e-12:

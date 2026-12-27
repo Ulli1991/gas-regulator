@@ -109,6 +109,10 @@ def test_cooling_uses_the_local_density_and_stops_above_the_last_table():
     assert rel(got, quad(integrand, 0.1 * R, R, epsrel=1e-7, limit=400)[0]) < 1e-3
     assert float(fire2.cooling_rate(n0, T0, Z, 9.0, R, -1.5, 0.1, THETA, "wiersma",
                                     table)) == 0.0
+    # the cut belongs to the tables, not to the analytic stand-in
+    simple = [float(fire2.cooling_rate(n0, T0, Z, z, R, -1.5, 0.1, THETA, "simple", None))
+              for z in (0.0, 9.5)]
+    assert simple[0] == simple[1] > 0.0
 
 
 def test_cooling_flow_timescales():

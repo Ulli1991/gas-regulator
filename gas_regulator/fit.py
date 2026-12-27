@@ -34,6 +34,7 @@ Every coefficient below was read from the arXiv source of the paper cited and
 re-checked independently (``docs/fit_data/2_check.md``). The error budgets are
 judgements taken from ``docs/fit_data/3_critique.md``, not published numbers.
 """
+import warnings
 from dataclasses import dataclass
 
 import jax
@@ -317,56 +318,75 @@ def _nuisance(targets):
     return [i for i, t in enumerate(targets) if t.sigma_sys > 0]
 
 
+FD_STEP = 1e-3           # step of the fallback central differences, in fit variables
+FAILURE_PULL = 10.0      # residual, in sigma, of a halo whose integration failed
+
+
+def _pulls(obs, targets, offsets):
+    """Per target: ((log10 model - log10 observed - offset) / sigma, valid). A point
+    is not valid if its halo's integration failed or its value is not finite; it
+    then counts as ``FAILURE_PULL`` sigma off, with no gradient."""
+    _, index, _, z_index = _layout(targets)
+    with_offset = _nuisance(targets)
+    out = []
+    for k, (t, idx, iz) in enumerate(zip(targets, index, z_index, strict=True)):
+        log_model = jnp.log10(jnp.maximum(obs[t.observable][iz][idx], 1e-300))
+        shift = offsets[with_offset.index(k)] if k in with_offset else 0.0
+        r = (log_model - jnp.asarray(t.log10_value) - shift) / jnp.asarray(t.sigmas)
+        valid = obs["success"][iz][idx] & jnp.isfinite(r)
+        out.append((jnp.where(valid, r, FAILURE_PULL), valid))
+    return out
+
+
 def residuals(log10_x, names, targets, params=None, z_start=10.0, offsets=None,
               linear=(), **solve_kwargs):
     """(log10 model - log10 observed - offset) / sigma for every point of every
     target, with parameters ``names`` set to 10**log10_x (or to log10_x itself for
-    the names in ``linear``), followed by offset /
-    sigma_sys for every target with a common-mode error. ``offsets`` [dex] has one
-    entry per such target, in order (default: zeros). A halo whose integration
-    failed counts as 10 sigma off, with no gradient."""
-    masses, index, zs, z_index = _layout(targets)
-    sys = _nuisance(targets)
-    offsets = jnp.zeros(len(sys)) if offsets is None else jnp.asarray(offsets)
+    the names in ``linear``), followed by offset / sigma_sys for every target with
+    a common-mode error. ``offsets`` [dex] has one entry per such target, in order
+    (default: zeros). A halo whose integration failed counts as ``FAILURE_PULL``
+    sigma off, with no gradient."""
+    masses, _, zs, _ = _layout(targets)
+    with_offset = _nuisance(targets)
+    offsets = jnp.zeros(len(with_offset)) if offsets is None else jnp.asarray(offsets)
     p = {**(params or {}), **{n: log10_x[i] if n in linear else 10.0 ** log10_x[i]
                               for i, n in enumerate(names)}}
     obs = predict(masses, p, z_start, z=zs, **solve_kwargs)
-    out = []
-    for k, (t, idx, iz) in enumerate(zip(targets, index, z_index, strict=True)):
-        model = jnp.log10(jnp.maximum(obs[t.observable][iz][idx], 1e-300))
-        shift = offsets[sys.index(k)] if k in sys else 0.0
-        r = (model - jnp.asarray(t.log10_value) - shift) / jnp.asarray(t.sigmas)
-        out.append(jnp.where(obs["success"][iz][idx] & jnp.isfinite(r), r, 10.0))
-    out.append(offsets / jnp.asarray([targets[k].sigma_sys for k in sys]).reshape(-1))
-    return jnp.concatenate(out)
+    sigma_sys = jnp.asarray([targets[k].sigma_sys for k in with_offset]).reshape(-1)
+    return jnp.concatenate([r for r, _ in _pulls(obs, targets, offsets)]
+                           + [offsets / sigma_sys])
 
 
 def evaluate(targets, params=None, z_start=10.0, **solve_kwargs):
     """How well a fixed parameter set matches ``targets``, without fitting.
 
     Returns a dict with ``chi2`` (total), ``n_points`` and ``per_target``: target
-    name -> dict of ``chi2``, ``offset`` [dex], ``residuals`` [dex, model - observed]
-    and ``pulls`` [(residual - offset) / sigma]. For a target with a common-mode
-    error the offset is the one that minimises its chi^2 including the offset's
-    prior, so the numbers match what ``fit`` reports at the same parameters.
+    name -> dict of ``chi2``, ``offset`` [dex], ``residuals`` [dex, model - observed;
+    NaN where the halo failed] and ``pulls`` [(residual - offset) / sigma]. Each
+    target with a common-mode error gets the offset that minimises its chi^2
+    including the offset's prior, from its valid points; with those offsets the
+    pulls are exactly what ``residuals`` returns.
     """
-    masses, index, zs, z_index = _layout(targets)
+    masses, _, zs, _ = _layout(targets)
+    with_offset = _nuisance(targets)
     obs = predict(masses, params, z_start, z=zs, **solve_kwargs)
+    raw = _pulls(obs, targets, jnp.zeros(len(with_offset)))
+    offsets = []
+    for k in with_offset:
+        w = np.asarray(raw[k][1]) / targets[k].sigmas ** 2
+        offsets.append(float(np.sum(w * np.asarray(raw[k][0]) * targets[k].sigmas)
+                             / (np.sum(w) + 1.0 / targets[k].sigma_sys ** 2)))
+    final = _pulls(obs, targets, jnp.asarray(offsets))
     out, total, n = {}, 0.0, 0
-    for t, idx, iz in zip(targets, index, z_index, strict=True):
-        model = np.log10(np.maximum(np.asarray(obs[t.observable][iz][idx]), 1e-300))
-        r = model - np.asarray(t.log10_value)
-        ok = np.asarray(obs["success"][iz][idx]) & np.isfinite(r)
-        r = np.where(ok, r, 10.0 * t.sigmas)
-        w = 1.0 / t.sigmas ** 2
-        offset = (np.sum(w * r) / (np.sum(w) + 1.0 / t.sigma_sys ** 2)
-                  if t.sigma_sys > 0 else 0.0)
-        pulls = (r - offset) / t.sigmas
-        chi2 = float(np.sum(pulls ** 2) + ((offset / t.sigma_sys) ** 2
-                                           if t.sigma_sys > 0 else 0.0))
-        out[t.name] = dict(chi2=chi2, offset=float(offset), residuals=r, pulls=pulls)
+    for k, t in enumerate(targets):
+        offset = offsets[with_offset.index(k)] if k in with_offset else 0.0
+        pulls, valid = np.asarray(final[k][0]), np.asarray(final[k][1])
+        chi2 = float(np.sum(pulls ** 2)
+                     + ((offset / t.sigma_sys) ** 2 if t.sigma_sys > 0 else 0.0))
+        out[t.name] = dict(chi2=chi2, offset=offset, pulls=pulls, residuals=np.where(
+            valid, np.asarray(raw[k][0]) * t.sigmas, np.nan))
         total += chi2
-        n += len(r)
+        n += len(pulls)
     return dict(chi2=total, n_points=n, per_target=out)
 
 
@@ -407,9 +427,10 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
     (J the Jacobian of the residuals, priors and offsets included, the offsets then
     marginalised): a local, Gaussian estimate that ignores model inadequacy and any
     parameter held fixed, so read the errors as lower bounds and check
-    ``reduced_chi2``. The Jacobian is exact (forward mode
-    through the solver); if that ever returns non-finite values, the fit switches
-    to central differences and says so in ``FitResult.jacobian``.
+    ``reduced_chi2``. The Jacobian is exact (forward mode through the solver).
+    Where the solver cannot differentiate a point (a ``RuntimeError`` from the
+    solve, or non-finite values), that one Jacobian is taken by central differences
+    with a warning, and ``FitResult.jacobian`` says so.
     """
     params = dict(params or {})
     priors = dict(priors or {})
@@ -444,16 +465,18 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
     exact = jax.jacfwd(res)
     used = {"exact": 0, "finite differences": 0}
 
-    def jac(x, h=1e-3):
-        """Exact Jacobian; central differences where that fails."""
-        if not used["finite differences"]:
-            try:
-                J = np.asarray(exact(jnp.asarray(x)))
-                if np.all(np.isfinite(J)):
-                    used["exact"] += 1
-                    return J
-            except Exception:       # non-finite tangents inside the ODE solve
-                pass
+    def jac(x, h=FD_STEP):
+        """Exact Jacobian; central differences at a point where that fails."""
+        try:
+            J = np.asarray(exact(jnp.asarray(x)))
+            reason = "non-finite values"
+        except RuntimeError as err:     # raised inside the ODE solve
+            J, reason = None, str(err).strip().splitlines()[0][:120]
+        if J is not None and np.all(np.isfinite(J)):
+            used["exact"] += 1
+            return J
+        warnings.warn(f"exact Jacobian failed ({reason}); using central differences "
+                      f"at x = {np.round(np.asarray(x), 4).tolist()}", stacklevel=2)
         used["finite differences"] += 1
         cols = []
         for i in range(len(x)):

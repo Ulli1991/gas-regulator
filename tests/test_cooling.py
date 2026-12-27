@@ -122,3 +122,28 @@ def test_simple_cooling_is_a_continuous_broken_power_law():
     cut = lambda T: T ** 4 / (T ** 4 + 1e16)  # noqa: E731
     assert lam(1e4) / lam(1e5) == pytest.approx(10 ** 0.7 * cut(1e4) / cut(1e5))
     assert cut(1e4) == 0.5 and lam(1e3) < 1e-2 * lam(1e4)     # no cooling runaway
+
+
+def test_tables_on_different_grids_are_refused(table_dir):
+    with h5py.File(table_dir / "z_3.000.hdf5", "r+") as f:
+        f["/Total_Metals/Temperature_bins"][0] *= 1.5
+    with pytest.raises(ValueError, match="different temperature or density grid"):
+        cooling.WiersmaTable(str(table_dir))
+
+
+def test_a_table_is_read_once_however_it_is_named(monkeypatch):
+    monkeypatch.setenv("GAS_REGULATOR_COOLING_TABLES", cooling.BUNDLED_TABLE)
+    assert cooling.get_table(None) is cooling.get_table(cooling.BUNDLED_TABLE)
+
+
+def test_single_table_runs_say_so(monkeypatch):
+    """A run from z > 0 on the redshift-independent bundled table warns; one on a
+    redshift-dependent set, or with the analytic cooling, does not."""
+    import warnings
+
+    from gas_regulator import solve
+    with pytest.warns(UserWarning, match="single z = 0 table"):
+        solve(1e11, 3.0, n_save=2, max_steps=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solve(1e11, 3.0, params={"cooling": "simple"}, n_save=2, max_steps=3)

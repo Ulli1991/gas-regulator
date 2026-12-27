@@ -70,7 +70,7 @@ class WiersmaTable:
 
         self.path = resolve_table_path(path)
         files = _table_files(self.path)
-        zs, metals, hhe = [], [], []
+        zs, metals, hhe, bins = [], [], [], None
         for fn in files:
             with h5py.File(fn, "r") as f:
                 zs.append(float(f["/Header/Redshift"][0]))
@@ -80,6 +80,11 @@ class WiersmaTable:
                 # float64 before taking logs: the files store float32
                 T_bins = f["/Total_Metals/Temperature_bins"][:].astype(np.float64)
                 nH_bins = f["/Total_Metals/Hydrogen_density_bins"][:].astype(np.float64)
+            if bins is not None and not (np.array_equal(bins[0], T_bins)
+                                         and np.array_equal(bins[1], nH_bins)):
+                raise ValueError(f"cooling table {fn} has a different temperature or "
+                                 "density grid than the others")
+            bins = (T_bins, nH_bins)
         order = np.argsort(zs)
         self.redshifts = np.asarray(zs)[order]
         if np.any(np.diff(self.redshifts) <= 0):
@@ -120,9 +125,14 @@ class WiersmaTable:
 
 
 @cache
+def _read_table(resolved_path):
+    return WiersmaTable(resolved_path)
+
+
 def get_table(path=None):
-    """The table at ``path`` (resolved as in the module docstring), read once."""
-    return WiersmaTable(path)
+    """The table at ``path`` (resolved as in the module docstring). Each file or
+    directory is read once."""
+    return _read_table(resolve_table_path(path))
 
 
 def simple_cooling(T, theta):

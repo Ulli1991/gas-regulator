@@ -206,49 +206,85 @@ z = 15).
 
 ## Fitting
 
-`gas_regulator.fit` adjusts chosen parameters so that z = 0 observables of a set of
-halos match observed relations, by bounded least squares in log10 of the parameters.
+`gas_regulator.fit` adjusts chosen parameters so that observables of a set of halos
+match observed relations, by bounded least squares in log10 of the parameters with
+exact Jacobians (forward mode through the solver).
 
 ```python
 import numpy as np
 from gas_regulator import fit
-M = 10 ** np.arange(10.0, 12.6, 0.5)
-targets = [fit.smhm_target(M), fit.gamma_ray_target(M[2:])]
-free = {"fire_vB_scale": (0.2, 5), "fire_eta_M_scale": (0.1, 10), "eta_CR": (0.01, 0.5)}
-r = fit.fit(targets, free, {"model": "fire2", "enable_cosmic_rays": True, "f_CGM_init": 1.0})
-r.best, r.log10_sigma, r.correlation, r.per_target, r.at_bound
+M = np.array([3e10, 1e11, 3e11, 1e12, 2e12])
+mid = M[1:4]
+targets = [fit.smhm_target(M), *[fit.smhm_target(M[1:], z=z) for z in (0.5, 1, 2)],
+           fit.main_sequence_target(mid), fit.gas_fraction_target(M[:4]),
+           fit.mzr_target(mid), fit.local_group_gamma_target(mid)]
+free = {"fire_vB_scale": (0.2, 5), "fire_eta_M_scale": (0.1, 10),
+        "fire_tdep_scale": (0.1, 10), "y_SN": (0.004, 0.1), "Sigma_crit_CR": (0.004, 0.5)}
+r = fit.fit(targets, free, {"model": "fire2", "enable_cosmic_rays": True, "f_CGM_init": 1.0},
+            priors={"y_SN": 0.3, "Sigma_crit_CR": 0.48})
+r.best, r.log10_sigma, r.correlation, r.offsets, r.per_target, r.reduced_chi2
 ```
 
-Built-in targets are the stellar-to-halo-mass relation of Behroozi+19 and the
-γ-ray luminosity against SFR of Ackermann+12 (L = 1.85e39 erg/s (SFR / 1.34 M☉/yr)^1.16).
-Any other relation, such as gas fractions or metallicities, is a `fit.Target` with
-observed values that you supply; none are built in. `fit.predict` returns the
-observables themselves (M★, f_gas, Z_ISM, SFR, L_γ, P_cr/P_th, M_BH, disc radius).
+Most relations are functions of stellar mass, so they are compared as ratios at the
+model's own stellar mass (`fit.predict` returns them). Each target has an independent
+error per point and a common-mode error; the latter is fitted as one offset per
+target with a Gaussian prior, so a shared calibration error does not average down.
 
-Example fits (start z = 10, full CGM, full cooling tables, 0.2 dex on M★ and 0.3 dex
-on L_γ; six halos from 1e10 to 3e12 M☉):
-
-| fit | free parameters, best value | χ² before → after | worst point |
+| target | data | errors (per point / common) | fit together with |
 |---|---|---|---|
-| `fire2`, M★ only | wind speed × 1.33, mass loading × 1.55 | 23.9 → 5.7 (6 points) | 3e12 M☉: M★ 2.6× too high |
-| `fire2` + cosmic rays, M★ and L_γ | × 1.05, × 1.63, `eta_CR` = 0.5 (upper bound) | 22.2 → 2.9 (10 points) | 3e12 M☉: M★ 1.8× too high |
-| the same with a black hole | × 0.81, × 1.98, `eta_CR` = 0.5 (upper bound), `f_BH` = 1.8e-4 | 21.3 → 2.0 (10 points) | L_γ at 3e12 M☉ 1.9× too low |
+| `smhm_target(M, z)` | Behroozi+19 at the halo's Bryan & Norman virial mass | z = 0: 0.2 (0.45 below 3e10, 0.3 above 1e12) / none; z > 0: 0.1 / 0.3 | |
+| `main_sequence_target` | Saintonge & Catinella 2022 | 0.1 / 0.25 | |
+| `gas_fraction_target` | Scholte+24 HI stacks × 1.36 × (1 + H2/HI from xGASS) | 0.1 / 0.25 | `fire_tdep_scale` free |
+| `mzr_target` | Curti+20 | 0.15 / none | `y_SN` free, prior 0.3 dex |
+| `local_group_gamma_target` | L_γ/SFR = 10^38.5, a synthesis from SMC, LMC, M33 and the Milky Way | 0.1 / 0.3 | `Sigma_crit_CR` free, `eta_CR` fixed |
+| `gamma_ray_target` | Ackermann+12 L_γ–SFR | 0.3 / none | upper envelope only: set by starbursts |
 
-Things to know before relying on these:
+The coefficients were read from the papers' arXiv sources and re-checked
+independently. The error budgets, the choice of targets and their order follow
+`docs/fit_data/3_critique.md`; they are judgements, not published numbers. The
+split into 0.1 dex per point plus the common-mode term is a choice made here.
 
-- The two wind parameters are strongly anti-correlated (−0.85 to −0.95): stellar
-  masses alone fix one combination of them. Gas fractions and metallicities are what
-  would separate them.
-- `eta_CR` runs into its upper bound of 0.5, well above the usual 0.1. With the
-  in-galaxy losses as modelled, dwarfs are too γ-ray faint otherwise. Read this as a
-  shortcoming of the loss model, not as a measurement.
-- Uncertainties are a local Gaussian estimate from the Jacobian and ignore model
-  error. For a parameter on a bound (`at_bound`) they mean nothing.
-- The Jacobian is exact, by forward-mode differentiation through the solver
-  (`solve(..., forward_mode=True)`), with a central-difference fallback if it ever
-  returns non-finite values; `FitResult.jacobian` says which was used. The first
-  two fits above use the exact Jacobian; the third was run before the fix below and
-  used the fallback.
+### What the fits show
+
+`fire2` with cosmic rays, start z = 10, full CGM, full cooling tables, halos of
+3e10 to 2e12 M☉. Wind speed and mass loading are scale factors on the FIRE-2 fits.
+
+| fit | wind speed × | mass loading × | their correlation | reduced χ² |
+|---|---|---|---|---|
+| 1. M★(z = 0) only | 1.34 ± 0.15 dex | 0.85 ± 0.32 dex | −0.93 | 0.19 |
+| 2. + M★ at z = 0.5, 1, 2 | 0.57 ± 0.07 | 8.9 ± 0.39 | −0.94 | 1.25 |
+| 3. + main sequence | 0.73 ± 0.12 | 4.2 ± 0.27 | −0.91 | 2.9 (not converged in 40 evaluations) |
+| 4. all targets; depletion time, yield and CR loss also free | 0.73 ± 0.03 | 3.9 ± 0.10 | −0.14 | 2.1 |
+
+In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN` =
+0.0175 (± 0.08 dex) and `Sigma_crit_CR` = 0.027 g/cm² (± 0.29 dex).
+
+- **The wind degeneracy is broken only by the full set**: the correlation between
+  wind speed and mass loading stays at −0.91 to −0.94 through fits 1-3 and falls
+  to −0.14 in fit 4. Stellar masses at z = 0
+  alone prefer fast winds with the FIRE-2 loading; the history of stellar mass
+  prefers winds 0.7× as fast carrying 4× the mass.
+- **Cosmic rays need no tuning against normal galaxies.** With `eta_CR` = 0.1 the
+  loss surface density comes out 0.22 dex below its default, inside its error. The
+  earlier result that `eta_CR` runs to 0.5 came from fitting the starburst-dominated
+  Ackermann+12 relation.
+- **A reduced χ² of 2 says the model is wrong in shape**, in ways scale factors
+  cannot fix, so the quoted errors are lower bounds:
+  - specific SFR rises too fast with mass: 3.3σ below the main sequence at 1e11 M☉
+    and 2.8σ above at 1e12 M☉;
+  - progenitors of low-mass halos have too many stars at z = 1-2 and those of
+    massive halos too few (+1.7σ to −1.5σ), with an overall +0.3 dex at z = 2;
+  - the mass-metallicity relation is too steep (−1.8σ at 1e11 M☉, +1.1σ at 1e12);
+  - gas fractions are 0.3-0.5 dex below the data at every mass, which the fit
+    absorbs as a −0.42 dex offset, 1.7 times that target's common-mode error.
+- The CGM stays light: 1e10 M☉ at 1e12 M☉, against roughly 1e11 observed. It is not
+  a target.
+
+With a black hole (fitted before the anchor correction, to M★(z = 0) over 1e10 to
+3e12 M☉): `f_BH` = 1.8e-4 (± 0.44 dex) with cosmic rays and 2.6e-4 (± 0.28 dex)
+without, giving 5e6 and 7e6 M☉ black holes at 1e12 M☉.
+
+### Gradients
 
 Gradients used to fail for halos of 1e12 M☉ and above without cosmic rays. Where the
 cooling tables begin (z ≈ 9), one iteration of the implicit solve diverged to states
@@ -256,7 +292,9 @@ of 1e151 M☉, at which the rates overflowed. The solver rejected that step, so 
 were unaffected, but the non-finite value broke the derivatives of the whole solve.
 The solver now evaluates the rates on a bounded state (`STATE_BOUND`), and forward-
 and reverse-mode gradients agree with finite differences to 0.1-3% for `fire2` with
-and without cosmic rays from 1e10 to 3e12 M☉.
+and without cosmic rays from 1e10 to 3e12 M☉. The fit keeps a central-difference
+fallback and reports in `FitResult.jacobian` which was used; all fits above used the
+exact Jacobian.
 
 ## Install
 

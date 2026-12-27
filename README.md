@@ -7,6 +7,10 @@ Carr et al. (2023) and adds extensions on top of them.
 The model is a system of ODEs for the exchange of mass, energy and metals between
 the dark-matter halo, the CGM, the interstellar medium (ISM) and stars.
 
+**Status (December 2026):** the code is complete and tested, but the project is
+paused without a settled science case. `research_notes/state_of_the_repo.md` says
+what was tried, what was found and what is open.
+
 ## Models
 
 | name | what it is |

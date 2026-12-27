@@ -1,0 +1,12 @@
+fit 7             as fitted                chi2    16.7 | SMHM z=0 2.1 SMHM z=0 1.1 SMHM z=1 2.1 SMHM z=2 1.0 main seq 2.3 cold-gas 2.7 mass-met 3.0 L_gamma/ 2.2 M_BH (Gr 0.3
+      log M*  [ 7.4   8.63  9.59 10.28 10.62] | log M_ISM [7.8  8.67 9.2  9.41 9.69] | log M_CGM [ 9.27  9.36  9.48 10.09 10.51] | log M_fount [0. 0. 0. 0. 0.]
+fit 7             CC85 fountain share      chi2    74.8 | SMHM z=0 8.0 SMHM z=0 3.0 SMHM z=1 7.5 SMHM z=2 1.4 main seq 13.8 cold-gas 12.3 mass-met 13.8 L_gamma/ 14.5 M_BH (Gr 0.4
+      log M*  [ 7.71  8.95  9.95 10.69 10.99] | log M_ISM [7.92 9.01 9.71 9.95 9.97] | log M_CGM [ 8.35  8.61  9.29 10.02 10.47] | log M_fount [9.11 9.56 9.7  9.34 9.  ]
+fit 7             CC85 share, energy kept  chi2   125.5 | SMHM z=0 22.2 SMHM z=0 4.5 SMHM z=1 2.2 SMHM z=2 1.0 main seq 32.6 cold-gas 36.1 mass-met 15.2 L_gamma/ 10.7 M_BH (Gr 1.2
+      log M*  [ 7.    8.12  9.21 10.26 10.7 ] | log M_ISM [6.94 8.   8.94 9.67 9.87] | log M_CGM [ 7.92  8.74  9.53 10.11 10.5 ] | log M_fount [8.13 8.56 8.93 9.04 8.88]
+low mass loading  as fitted                chi2    19.5 | SMHM z=0 2.9 SMHM z=0 1.4 SMHM z=1 1.6 SMHM z=2 0.8 main seq 7.4 cold-gas 2.4 mass-met 1.5 L_gamma/ 1.5 M_BH (Gr 0.0
+      log M*  [ 7.32  8.65  9.56 10.34 10.69] | log M_ISM [7.5  8.71 9.14 9.34 9.4 ] | log M_CGM [ 8.19  8.64  9.36 10.06 10.49] | log M_fount [0. 0. 0. 0. 0.]
+low mass loading  CC85 fountain share      chi2    24.9 | SMHM z=0 0.6 SMHM z=0 3.9 SMHM z=1 2.3 SMHM z=2 0.7 main seq 7.5 cold-gas 4.8 mass-met 2.3 L_gamma/ 2.8 M_BH (Gr 0.0
+      log M*  [ 7.58  8.8   9.64 10.37 10.7 ] | log M_ISM [7.95 8.81 9.17 9.35 9.41] | log M_CGM [ 7.91  8.55  9.34 10.06 10.49] | log M_fount [7.65 7.96 7.83 7.47 7.21]
+low mass loading  CC85 share, energy kept  chi2    22.6 | SMHM z=0 2.8 SMHM z=0 1.2 SMHM z=1 1.6 SMHM z=2 0.8 main seq 9.3 cold-gas 3.0 mass-met 2.2 L_gamma/ 1.8 M_BH (Gr 0.0
+      log M*  [ 7.34  8.59  9.54 10.34 10.69] | log M_ISM [7.68 8.63 9.12 9.35 9.41] | log M_CGM [ 7.94  8.66  9.37 10.06 10.49] | log M_fount [7.37 7.78 7.78 7.47 7.21]

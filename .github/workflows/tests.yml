@@ -63,9 +63,9 @@ jobs:
           pip install -e ".[test]"
       - name: Mutate the right-hand side
         run: |
-          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 160-440 --max-mutants 110 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py tests/test_galaxy.py -m 'not slow'"
-          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 442-480 --max-mutants 50 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py tests/test_galaxy.py -m 'not slow'"
-          python tools/mutate_gate.py --file gas_regulator/fire2.py --lines 164-254 --max-mutants 60 --timeout 180 --cmd "pytest -q -x tests/test_fire2.py tests/test_galaxy.py -m 'not slow'"
+          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 162-446 --max-mutants 110 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py tests/test_galaxy.py -m 'not slow'"
+          python tools/mutate_gate.py --file gas_regulator/physics.py --lines 448-486 --max-mutants 50 --timeout 180 --cmd "pytest -q -x tests/test_equations.py tests/test_fountain.py tests/test_cosmic_rays.py tests/test_galaxy.py -m 'not slow'"
+          python tools/mutate_gate.py --file gas_regulator/fire2.py --lines 164-256 --max-mutants 60 --timeout 180 --cmd "pytest -q -x tests/test_fire2.py tests/test_galaxy.py -m 'not slow'"
 
   # Packaging gate: a real (non-editable) install must ship the cooling table and
   # resolve it from site-packages, not from the source tree.

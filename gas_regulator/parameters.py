@@ -103,7 +103,7 @@ default_params = {
     # losses inside the galaxy: a share Sigma_gas / (Sigma_gas + Sigma_crit_CR) of the
     # injected CRs never reaches the CGM. Sigma_crit = 2 m_p kappa_ISM / (Lambda H)
     # for kappa_ISM = 3e28 cm^2/s and a CR scale height H = 1 kpc: 0.045 g/cm^2,
-    # 215 Msun/pc^2. Sigma_gas is taken inside r_disc_fraction * r_vir.
+    # 215 Msun/pc^2. Sigma_gas is the mean inside the gas disc's half-mass radius.
     "Sigma_crit_CR": 0.045,
 
     # Gas disc: halo spin parameter; the disc scale length is lambda r_vir / sqrt(2)
@@ -138,8 +138,7 @@ default_params = {
     "T_transition": 10 ** 5.5,    # K
 }
 
-# Defaults of every model other than "baseline": the yield this code used before the
-# baseline was made to follow the paper exactly.
+# Defaults of hybrid, turb and turbcr: a higher yield than Carr+23's 0.02.
 HYBRID_DEFAULTS = {"y_SN": 0.033}
 # Pandya+23: Planck15 baryon fraction, n ~ r^-1.5, yield 0.02 (all of it into the ISM)
 FIRE2_DEFAULTS = {"f_b": 0.158, "alpha": 1.5, "y_SN": 0.02}

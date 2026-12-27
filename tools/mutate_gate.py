@@ -26,8 +26,13 @@ Workflow:
      as a whole on a timeout.
   4. Exits non-zero if the kill score is below --min-score (default 0.80).
 
+The region is given as --lines START-END or, so that it follows the code when lines
+move, as --functions FIRST,LAST: from the first line of the first named top-level
+function to the last line of the last.
+
 Usage:
-  python tools/mutate_gate.py --file gas_regulator/physics.py --lines 118-240 \\
+  python tools/mutate_gate.py --file gas_regulator/physics.py \\
+      --functions derivatives,floor_state \\
       --cmd "pytest -q -x tests/test_equations.py" --timeout 120
 """
 from __future__ import annotations
@@ -189,12 +194,26 @@ def run_cmd(cmd: str, cwd: str, timeout_s: float) -> tuple[int, float, str]:
     return proc.returncode, time.monotonic() - t0, out
 
 
+def function_range(source: str, names: list[str]) -> tuple[int, int]:
+    """(first line, last line) spanned by the named top-level functions."""
+    import ast
+    found = {node.name: (node.lineno, node.end_lineno) for node in ast.parse(source).body
+             if isinstance(node, ast.FunctionDef)}
+    missing = [n for n in names if n not in found]
+    if missing:
+        sys.exit(f"ERROR: no top-level function(s) {missing} in the target file")
+    return min(found[n][0] for n in names), max(found[n][1] for n in names)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--file", required=True, help="Target source file to mutate temporarily")
-    ap.add_argument("--lines", required=True, help="1-indexed inclusive line range START-END")
+    region = ap.add_mutually_exclusive_group(required=True)
+    region.add_argument("--lines", help="1-indexed inclusive line range START-END")
+    region.add_argument("--functions", help="Comma-separated top-level function names; "
+                        "the region runs from the first of them to the end of the last")
     ap.add_argument("--cmd", required=True, help="Fast verification command (must exit 0)")
     ap.add_argument("--cwd", default=".", help="Working directory for --cmd")
     ap.add_argument("--max-mutants", type=int, default=8)
@@ -207,13 +226,15 @@ def main() -> int:
 
     fpath = os.path.abspath(args.file)
     cwd = os.path.abspath(args.cwd)
-    m_rng = re.match(r"^(\d+)-(\d+)$", args.lines)
-    if not m_rng:
-        sys.exit("ERROR: --lines must be START-END (e.g. 118-240)")
-    start_l, end_l = int(m_rng.group(1)), int(m_rng.group(2))
-
     with open(fpath, "rb") as fh:
         orig_bytes = fh.read()
+    if args.functions:
+        start_l, end_l = function_range(orig_bytes.decode("utf-8"), args.functions.split(","))
+    else:
+        m_rng = re.match(r"^(\d+)-(\d+)$", args.lines)
+        if not m_rng:
+            sys.exit("ERROR: --lines must be START-END (e.g. 118-240)")
+        start_l, end_l = int(m_rng.group(1)), int(m_rng.group(2))
     orig_sha = sha256_bytes(orig_bytes)
 
     drop_bytecode(fpath)

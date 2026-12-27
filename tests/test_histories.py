@@ -53,7 +53,7 @@ def test_tabulated_rate_and_concentration_reach_the_fluxes():
     _, _, _, hist = model_mod._history_arrays(h, theta)
     t = 0.5 * float(age_of_z(2.0) + age_of_z(1.0))
     s0 = physics.initial_state(6e10 * M_SUN, 1.5, theta)
-    keys = physics.STATE_KEYS["turb"]
+    keys = physics.STATE_KEYS
     unit = {k: (1e50 if k.startswith("E_") else physics.J_UNIT if k == "J_ISM" else M_SUN)
             for k in keys}
     y = np.array([float(s0[k]) / unit[k] for k in keys])

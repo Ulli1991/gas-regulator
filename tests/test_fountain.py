@@ -130,11 +130,8 @@ def test_integrated_run_with_a_fountain(model):
     t = r["time"] * GYR
     rates = []
     for i in range(len(t)):
-        s = {k: r[k][i] * M_SUN for k in ("M_halo", "M_CGM", "M_ISM", "M_star", "M_Z_CGM",
-                                            "M_Z_ISM", "M_fount", "M_Z_fount")}
-        s.update(E_th=r["E_th"][i] if "E_th" in r else r["E_CGM"][i],
-                 E_kin=r["E_kin"][i] if "E_kin" in r else 0.0, E_CR=0.0)
-        rates.append(evaluate(model, r["redshift"][i], s, theta, 1e11 * M_SUN)[0])
+        rates.append(evaluate(model, r["redshift"][i], physics.cgs_state(r, i), theta,
+                              1e11 * M_SUN)[0])
     f = {k: np.array([x[k] for x in rates]) for k in rates[0]}
     baryons = (r["M_CGM"] + r["M_ISM"] + r["M_star"] + r["M_fount"]) * M_SUN
     gained = np.trapezoid(f["dM_in"] - f["dM_out"], t)

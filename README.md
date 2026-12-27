@@ -117,15 +117,14 @@ stellar mass at z = 0 relative to the same model without CRs is
 | | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
 |---|---|---|---|
 | default | −2.0% | +0.8% | −7.2% |
-| `kappa_CR_slope = 1` | −1.9% | +0.3% | −2.1% |
+| `kappa_CR_slope = 1` | −2.2% | +0.2% | −2.1% |
 | no losses in the galaxy | −2.8% | −6.7% | −22.5% |
 
-Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 13 by default, 2.8 with
-slope 1, 22 without losses in the galaxy; the last two rows were measured with a
-fixed disc size of 3% of `r_vir`, before the disc model below). The losses in the galaxy matter most:
+Only the 1e12 M☉ halo becomes CR-dominated (`P_cr / P_th` = 13 by default, 3.1 with
+slope 1, 22 without losses in the galaxy). The losses in the galaxy matter most:
 the model's ISM is gas-rich (6e10 M☉ at 1e12 M☉, several times the Milky Way's), so
 more than half of the CR energy is lost there at z = 0 and over 80% at z > 2, and
-`L_gamma / SFR` comes out near 5e39 erg/s per M☉/yr, about ten times the Milky Way's.
+`L_gamma / SFR` comes out near 4e39 erg/s per M☉/yr, about ten times the Milky Way's.
 Treat the CR results at this mass as bounded by the last two rows.
 
 On the `fire2` closures (`model="fire2", enable_cosmic_rays=True`) the same reservoir
@@ -151,7 +150,8 @@ default.
 - **Wind escape** (`wind_escape`, 0 to 1). A wind whose termination shock would lie
   outside `r_vir` leaves the halo with its mass, metals and energy instead of
   heating the CGM. The shock radius follows from the wind's momentum flux and the
-  CGM pressure, cosmic rays included.
+  CGM pressure (thermal, turbulent and cosmic-ray). The cosmic rays injected by
+  supernovae are not reduced by the escaping or the fountain share.
 - **Black hole** (`f_BH`). A share `f_BH` of the cooling flow is accreted once the
   halo approaches `M_halo_BH` (1e12 M☉). A power `eps_AGN · Ṁ c²` heats the CGM, the
   share `f_CR_AGN` of it as cosmic rays in the model that has them.
@@ -161,7 +161,7 @@ full cooling tables), relative to the same model without the addition:
 
 | | 1e10 M☉ | 1e11 M☉ | 1e12 M☉ |
 |---|---|---|---|
-| `wind_escape = 1` | +36% | +0.2% | −10% |
+| `wind_escape = 1` | +22% | −1.3% | −9% |
 | `f_BH = 1e-4` | 0 | −0.5% | −1.4% |
 | `f_BH = 1e-3` | 0 | −4.7% | −54% |
 
@@ -330,20 +330,19 @@ without, giving 5e6 and 7e6 M☉ black holes at 1e12 M☉.
 
 ### Gradients
 
-Gradients used to fail for halos of 1e12 M☉ and above without cosmic rays. Where the
-cooling tables begin (z ≈ 9), one iteration of the implicit solve diverged to states
-of 1e151 M☉, at which the rates overflowed. The solver rejected that step, so results
-were unaffected, but the non-finite value broke the derivatives of the whole solve.
-The solver now evaluates the rates on a bounded state (`STATE_BOUND`), and forward-
-and reverse-mode gradients agree with finite differences to 0.1-3% for `fire2` with
-and without cosmic rays from 1e10 to 3e12 M☉. The fit keeps a central-difference
-fallback and reports in `FitResult.jacobian` which was used; all fits above used the
-exact Jacobian.
+Forward- and reverse-mode gradients agree with finite differences to 0.1-3% for
+`fire2` with and without cosmic rays from 1e10 to 3e12 M☉. The solver evaluates the
+rates on a bounded state (`STATE_BOUND`): where the cooling tables begin (z ≈ 9) an
+iteration of the implicit solve can diverge to states of 1e151 M☉, and although such
+a step is rejected, a non-finite rate in it would break the derivatives of the whole
+solve. Where the solver still cannot differentiate a point, the fit takes that one
+Jacobian by central differences, warns, and reports it in `FitResult.jacobian`; fits
+1 to 7 above used the exact Jacobian throughout.
 
 ## Install
 
 ```bash
-pip install -e .            # numpy, jax, diffrax, h5py
+pip install -e .            # numpy, scipy, jax, diffrax, h5py
 pip install -e ".[figures,test]"
 ```
 
@@ -361,8 +360,17 @@ f = lambda eta: solve(1e12, 6.0, params={"eta_E_A": eta}, n_save=2)["M_star"][-1
 dM_deta = jax.grad(f)(0.1)
 ```
 
-All parameters and their defaults are in `gas_regulator/parameters.py`; unknown
-keys raise an error. Set `JAX_REGULATOR_MAX_CORES` to cap the CPU threads.
+All parameters and their defaults are in `gas_regulator/parameters.py`. Unknown
+keys, values outside a parameter's hard range, and switches that the chosen model
+could only ignore raise an error. `model` is one of `baseline`, `hybrid`, `turb`,
+`turbcr`, `fire2`, `fire2cr`; `enable_turbulence` and `enable_cosmic_rays` extend
+`hybrid` and `fire2` to the same models. Every model returns the same keys; a
+reservoir a model does not have is zero.
+
+Without the full Wiersma+09 table set (the directory `data/cooling_tables/CoolingTables`
+or `GAS_REGULATOR_COOLING_TABLES`), cooling uses the bundled z = 0 table at every
+redshift, and a run from z > 0 says so in a warning. Every number in this README
+was computed with the full set. Set `JAX_REGULATOR_MAX_CORES` to cap the CPU threads.
 
 ## Figures
 
@@ -380,13 +388,16 @@ pytest -m "not slow"    # seconds
 pytest                  # full suite, several minutes
 ```
 
-`tools/mutate_gate.py` breaks the model's right-hand side one line at a time and
-checks that the equation tests fail; CI requires at least 80% of the breaks to be
-caught (currently all 101 are):
+`tests/test_golden.py` pins every exchange term and time derivative of all six
+models, with and without the optional physics, to 1e-12; a refactor must leave them
+unchanged. `tools/mutate_gate.py` breaks the model's right-hand side one line at a
+time and checks that the equation tests fail; CI requires at least 80% of the
+breaks to be caught:
 
 ```bash
-python tools/mutate_gate.py --file gas_regulator/physics.py --lines 38-268 \
-    --max-mutants 200 --cmd "pytest -q -x tests/test_equations.py"
+python tools/mutate_gate.py --file gas_regulator/physics.py \
+    --functions derivatives,floor_state --max-mutants 50 \
+    --cmd "pytest -q -x tests/test_equations.py -m 'not slow'"
 ```
 
 ## References

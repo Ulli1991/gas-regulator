@@ -1,4 +1,29 @@
-> Written by an AI reviewer at commit 81bd1b5; a plan, not yet carried out. Line numbers refer to that commit.
+> Written by an AI reviewer at commit 81bd1b5. Line numbers refer to that commit.
+
+## Status
+
+| Step | State |
+|---|---|
+| 0 golden fluxes | done (`tests/test_golden.py`, JSON, 1e-12) |
+| 1 dead code | done (the `jax_regulator` shim is gone) |
+| 2 docstrings, README, comments | done |
+| 3 `SolverError` message | done |
+| 4 fit start values | done |
+| 5 wind-escape pressure | done: P_th V = E_th in the Carr-family models |
+| 6 singular `alpha` | done (`physics.power_integral`, smooth through the limit) |
+| 7 `solve` input validation | done |
+| 8 parameter value checks | done: conflicting switches are errors; all six model names are accepted |
+| 9 fit failure handling | (a) and (c) done. (b) not needed: forward-mode `where` selects tangents, so a failed halo does not poison the Jacobian; what fails is the solve itself, which (a) handles |
+| 10 cooling-table transparency | done, except that the fire2 cut stays at the literal z = 8.989 (the published model's choice); it no longer applies to `cooling="simple"` |
+| 11 model table | done as `physics.SPECS`; model names stay strings in signatures |
+| 12 state layout | done: one state for all models, `state_units`, `cgs_state` |
+| 13 `Halo` tuple | done at the level of the closures; the `*_terms` functions keep (M_halo, r_vir) |
+| 14 one flux tail | done (`physics.assemble`, `physics.venting`); golden values unchanged to 1e-12 |
+| 15 `solve` returns its diagnostics | done; `predict` no longer rebuilds states |
+| 16 one accretion-law integrator | not done |
+| 17 uniform return keys | done (every model returns the same keys) |
+| 18-19 `fit` split, renames (`fire_*`, `log10_sigma`) | not done |
+| 20-22 tests and CI | mutation gate addressed by function name: done. Shared test helpers, one parametrised budget test, version pins: not done |
 
 # gas-regulator: code review and refactoring plan
 

@@ -1,5 +1,7 @@
-"""Gas-regulator model of star formation regulated by a hot CGM (Carr et al. 2023),
-with a turbulent-CGM extension and a cosmic-ray extension.
+"""Gas-regulator models of star formation regulated by the CGM: Carr et al. 2023 and
+Pandya et al. 2023 as published, and extensions with turbulence, cosmic rays, a
+fountain, a gas disc, wind escape and a black hole. Differentiable, with a fitting
+layer (``fit``) for galaxy scaling relations.
 
 The model is written in JAX/diffrax and needs 64-bit floats, which importing this
 package enables for the whole process (``jax_enable_x64``).

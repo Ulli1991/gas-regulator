@@ -10,13 +10,11 @@ from gas_regulator.parameters import split_params
 pytestmark = pytest.mark.slow
 
 # z = 0 values of the fiducial 1e11 Msun halo started at z = 3 (bundled z = 0 table),
-# from the solver at rtol = 1e-10. They agree with the pre-restructuring code
-# (commit ebacea5, run at rtol = 1e-6) to its integration accuracy.
+# from the solver at rtol = 1e-10.
 PINNED = {
     "baseline": dict(M_star=1.0914e9, M_CGM=4.5587e7, T_CGM=3.9454e6, Z_CGM=0.78475),
     "hybrid": dict(M_star=1.1880e9, M_CGM=3.5968e7, T_CGM=5.024e6, Z_CGM=1.7165),
     "turb": dict(M_star=1.0476e9, M_CGM=5.7352e7, T_CGM=2.780e6, Z_CGM=1.2035),
-    # turbcr: recomputed when the cosmic-ray terms were rewritten
     "turbcr": dict(M_star=9.7463e8, M_CGM=4.2008e7, T_CGM=3.2648e6, Z_CGM=1.3811),
 }
 
@@ -45,13 +43,7 @@ def _budget(model, n=4000):
     t = r["time"] * GYR
     rows = []
     for i in range(n):
-        s = dict(M_halo=r["M_halo"][i] * M_SUN, M_CGM=r["M_CGM"][i] * M_SUN,
-                 M_ISM=r["M_ISM"][i] * M_SUN, M_star=r["M_star"][i] * M_SUN,
-                 E_th=r.get("E_th", r["E_CGM"])[i], E_kin=r.get("E_kin", np.zeros(n))[i],
-                 E_CR=r.get("E_CR", np.zeros(n))[i],
-                 M_Z_CGM=r["M_Z_CGM"][i] * M_SUN,
-                 M_Z_ISM=r.get("M_Z_ISM", np.zeros(n))[i] * M_SUN,
-                 J_ISM=r["J_ISM"][i] * M_SUN * 3.086e21 * 1e5)     # from Msun kpc km/s
+        s = physics.cgs_state(r, i)
         f = physics.fluxes(r["redshift"][i], s, 1e11 * M_SUN, theta, model=model)
         rows.append({k: float(v) for k, v in f.items()})
     f = {k: np.array([row[k] for row in rows]) for k in rows[0]}
@@ -133,11 +125,36 @@ def test_state_stays_physical(fiducial_runs):
         assert np.all(r["M_CGM"] + r["M_ISM"] + r["M_star"] < 0.16 * r["M_halo"])
 
 
-def test_result_fields_per_model(fiducial_runs):
-    assert "M_Z_ISM" not in fiducial_runs["baseline"] and "Z_ISM" in fiducial_runs["hybrid"]
-    assert "E_th" not in fiducial_runs["hybrid"] and "E_CR" not in fiducial_runs["turb"]
-    assert {"E_th", "E_kin", "v_turb"} <= set(fiducial_runs["turb"])
+def test_every_model_returns_the_same_fields(fiducial_runs):
+    """One set of keys; a reservoir or diagnostic the model does not have is zero."""
+    keys = set(fiducial_runs["baseline"])
+    assert all(set(r) == keys for r in fiducial_runs.values())
+    assert keys >= {*physics.STATE_KEYS, "E_CGM", "T_CGM", "Z_CGM", "Z_ISM", "v_turb",
+                    "SFR", "L_gamma", "r_disc", "Sigma_gas", "P_cr_over_P_th", "redshift",
+                    "time", "success", "num_steps", "model", "params", "cooling_table"}
+    base, hybrid, turb = (fiducial_runs[m] for m in ("baseline", "hybrid", "turb"))
+    assert np.all(base["M_Z_ISM"] == 0) and np.all(base["Z_ISM"] == 0)
+    assert np.all(hybrid["Z_ISM"][1:] > 0)
+    for r in (base, hybrid):
+        assert np.all(r["E_kin"] == 0) and np.all(r["v_turb"] == 0)
+        np.testing.assert_array_equal(r["E_CGM"], r["E_th"])
+    for r in (base, hybrid, turb):
+        assert np.all(r["E_CR"] == 0) and np.all(r["L_gamma"] == 0)
+        assert np.all(r["P_cr_over_P_th"] == 0)
+    # the diagnostics are the flux-dict entries at the saved states
+    for name, r in fiducial_runs.items():
+        i = 17
+        f = physics.fluxes(r["redshift"][i], physics.cgs_state(r, i), 1e11 * M_SUN,
+                           split_params(r["params"])[0], model=name)
+        assert rel(r["SFR"][i], float(f["dM_SFR"]) / M_SUN * YR) < 1e-6
+        assert rel(r["T_CGM"][i], float(f["T_CGM"])) < 1e-9
+        assert rel(r["r_disc"][i], float(f["r_disc"]) / 3.086e21) < 1e-9
+        assert rel(r["Sigma_gas"][i], float(f["Sigma_gas"])) < 1e-9
+        assert rel(r["Z_CGM"][i], float(f["Z_CGM"]) / 0.0134) < 1e-9
     r = fiducial_runs["turbcr"]
+    i = 17
+    assert rel(r["P_cr_over_P_th"][i], r["E_CR"][i] / 3 / r["E_th"][i]) < 1e-9
+    assert r["L_gamma"][i] > 0
     np.testing.assert_allclose(r["E_CGM"], r["E_th"] + r["E_kin"] + r["E_CR"])
     assert r["model"] == "turbcr" and r["cooling_table"].endswith("z_0.000.hdf5")
     assert np.all(r["E_CR"][1:] > 0) and np.all(r["E_kin"][1:] > 0)

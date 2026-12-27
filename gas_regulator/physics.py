@@ -11,16 +11,21 @@ turb    hybrid with the CGM energy split into thermal and turbulent parts
 turbcr  turb plus a cosmic-ray energy reservoir with diffusive and streaming escape,
         streaming and collisional heating of the gas, and pressure support; see
         ``cosmic_ray_terms``.
-fire2   Pandya+23 as published, with its FIRE-2 fits; implemented in ``fire2.py``.
+fire2   Pandya+23 as published, with its FIRE-2 fits; its closure is in ``fire2.py``.
+fire2cr fire2 plus the cosmic-ray reservoir of turbcr.
 
-All functions take and return CGS quantities and are pure JAX. ``fluxes`` returns
-every exchange term by name, so the conservation budgets can be checked term by
-term; ``derivatives`` assembles them into the time derivatives of the state.
+``SPECS`` holds what distinguishes them. The models differ in their closures
+(``fluxes`` here for the first four, ``fire2.fluxes`` for the last two); everything
+else is shared: ``assemble`` turns a closure's quantities into every exchange term
+by name, so the conservation budgets can be checked term by term, and
+``derivatives`` assembles those into the time derivatives of the state. All
+functions take and return CGS quantities and are pure JAX.
 
-State (CGS): M_halo, M_CGM, M_ISM, M_star [g]; E_th, E_kin, E_CR [erg];
-M_Z_CGM, M_Z_ISM [g]; M_fount, M_Z_fount [g]. E_kin is evolved by the 'turb',
-'turbcr' and 'fire2' models, E_CR by 'turbcr' only and M_Z_ISM by all but
-'baseline'; they are zero otherwise.
+State (CGS), the same for every model: M_halo, M_CGM, M_ISM, M_star [g]; E_th,
+E_kin, E_CR [erg]; M_Z_CGM, M_Z_ISM [g]; M_fount, M_Z_fount [g]; M_BH [g]; J_ISM
+[g cm^2/s]. E_kin is evolved by the turbulent models (turb, turbcr, fire2, fire2cr),
+E_CR by turbcr and fire2cr and M_Z_ISM by all but baseline; they stay at zero
+otherwise.
 
 Fountain (every model; off by default): a share of the wind mass does not reach the
 CGM. It is held in M_fount, with its metals in M_Z_fount, and returns to the ISM
@@ -35,27 +40,64 @@ wind escape       a wind whose termination shock would lie outside r_vir leaves
 M_BH [g]          a central black hole fed by a share of the cooling flow, heating
                   the CGM and injecting cosmic rays (``agn_terms``).
 """
+from typing import NamedTuple
+
 import jax.numpy as jnp
 
-from .constants import C_LIGHT, GYR, K_B, KPC, M_P, M_SUN, MU, MU_H, YEAR, G
+from .constants import C_LIGHT, GYR, K_B, KM, KPC, M_P, M_SUN, MU, MU_H, MU_P23, YEAR, G
 from .cooling import get_table, simple_cooling
 from .cosmology import rho_crit
 
-FOUNTAIN_KEYS = ("M_fount", "M_Z_fount")
-STATE_KEYS = {
-    "baseline": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM"),
-    "hybrid": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "M_Z_CGM", "M_Z_ISM"),
-    "turb": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
-    "turbcr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
-               "M_Z_CGM", "M_Z_ISM"),
-    "fire2": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "M_Z_CGM", "M_Z_ISM"),
-    "fire2cr": ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
-                "M_Z_CGM", "M_Z_ISM"),
+
+class ModelSpec(NamedTuple):
+    """What distinguishes one model from another."""
+    family: str         # closure: "carr" (this module) or "fire2" (fire2.py)
+    turbulent: bool     # E_kin is evolved
+    cosmic_rays: bool   # E_CR is evolved
+    ism_metals: bool    # M_Z_ISM is evolved
+    pv_factor: float    # P_th V / E_th: 1 where E_th = M k T / mu, 2/3 where
+    #                     E_th = (3/2) M k T / mu
+    mu: float           # mean particle mass [g]
+
+
+SPECS = {
+    "baseline": ModelSpec("carr", False, False, False, 1.0, MU),
+    "hybrid": ModelSpec("carr", False, False, True, 1.0, MU),
+    "turb": ModelSpec("carr", True, False, True, 1.0, MU),
+    "turbcr": ModelSpec("carr", True, True, True, 1.0, MU),
+    "fire2": ModelSpec("fire2", True, False, True, 2.0 / 3.0, MU_P23),
+    "fire2cr": ModelSpec("fire2", True, True, True, 2.0 / 3.0, MU_P23),
 }
-EXTRA_KEYS = ("M_BH", "J_ISM")
-STATE_KEYS = {m: keys + FOUNTAIN_KEYS + EXTRA_KEYS for m, keys in STATE_KEYS.items()}
-J_UNIT = M_SUN * KPC * 1e7        # Msun kpc (100 km/s): the unit J_ISM is evolved in
+
+# Every model integrates the same state; a reservoir a model does not evolve stays
+# at zero.
+STATE_KEYS = ("M_halo", "M_CGM", "M_ISM", "M_star", "E_th", "E_kin", "E_CR",
+              "M_Z_CGM", "M_Z_ISM", "M_fount", "M_Z_fount", "M_BH", "J_ISM")
 ENERGY_KEYS = ("E_th", "E_kin", "E_CR")
+J_UNIT = M_SUN * KPC * 100.0 * KM     # Msun kpc (100 km/s): the unit J_ISM is evolved in
+J_SOLAR = M_SUN * KPC * KM            # Msun kpc km/s: the unit J_ISM is returned in
+
+
+def state_units(e_unit):
+    """CGS value of one solver unit of each state component: Msun for masses,
+    ``e_unit`` for energies and ``J_UNIT`` for the angular momentum."""
+    return {k: (e_unit if k in ENERGY_KEYS else J_UNIT if k == "J_ISM" else M_SUN)
+            for k in STATE_KEYS}
+
+
+def cgs_state(result, index=slice(None)):
+    """The CGS state dict at save point ``index`` of a result of ``solve`` or
+    ``run_single_halo`` (masses in Msun, J_ISM in Msun kpc km/s, energies in erg)."""
+    return {k: result[k][..., index] * (1.0 if k in ENERGY_KEYS else
+                                        J_SOLAR if k == "J_ISM" else M_SUN)
+            for k in STATE_KEYS}
+
+
+def active_state(s, spec):
+    """The state with the energy reservoirs that the model does not evolve at zero."""
+    zero = 0.0 * s["E_th"]
+    return {**s, "E_kin": s["E_kin"] if spec.turbulent else zero,
+            "E_CR": s["E_CR"] if spec.cosmic_rays else zero}
 
 
 # ---------------------------------------------------------------- halo
@@ -79,6 +121,26 @@ def halo_accretion(M_halo, z, theta):
     M12 = M_halo / (1e12 * M_SUN)
     return (theta["halo_accr_norm"] * M_halo * M12 ** theta["halo_accr_M_exp"]
             * ((1.0 + z) / 3.0) ** theta["halo_accr_z_exp"] / GYR)
+
+
+class Halo(NamedTuple):
+    """The halo at one time: mass [g], virial radius [cm] and velocity [cm/s], NFW
+    concentration and accretion rate [g/s]."""
+    M: float
+    r_vir: float
+    v_vir: float
+    c_NFW: float      # noqa: N815
+    dM_dt: float      # noqa: N815
+
+
+def halo_of(M_halo, z, theta, tabulated=None):
+    """The ``Halo`` of mass M_halo at redshift z. ``tabulated``, if given, is
+    (dM_halo/dt [g/s], c_NFW) from an accretion history and replaces the accretion
+    law and the constant concentration."""
+    rvir = r_vir(M_halo, z, theta)
+    dM_dt, c_NFW = ((halo_accretion(M_halo, z, theta), theta["c_NFW"])
+                    if tabulated is None else tabulated)
+    return Halo(M_halo, rvir, jnp.sqrt(G * M_halo / rvir), c_NFW, dM_dt)
 
 
 def nfw_vmax(M_halo, rvir, c_NFW):
@@ -217,8 +279,7 @@ def cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta):
         dE_CR_coll_heat=HADRONIC_HEAT_SHARE * hadronic + coulomb)
 
 
-NO_COSMIC_RAYS = dict(dE_CR_diff=0.0, dE_CR_stream=0.0, dE_CR_heat=0.0, dE_CR_coll=0.0,
-                      dE_CR_coll_heat=0.0)
+CR_TERMS = ("dE_CR_diff", "dE_CR_stream", "dE_CR_heat", "dE_CR_coll", "dE_CR_coll_heat")
 
 
 # ---------------------------------------------------------------- fountain
@@ -241,8 +302,8 @@ def fountain_terms(s, dM_wind, dMZ_wind, v_B, M_halo, rvir, theta):
     return dict(
         f_fountain=share, t_fountain=t_ret,
         wind_energy_factor=1.0 - theta["fountain_energy_share"] * share,
-        dM_fount_in=share * dM_wind, dM_fount_ret=s.get("M_fount", 0.0) / t_ret,
-        dMZ_fount_in=share * dMZ_wind, dMZ_fount_ret=s.get("M_Z_fount", 0.0) / t_ret)
+        dM_fount_in=share * dM_wind, dM_fount_ret=s["M_fount"] / t_ret,
+        dMZ_fount_in=share * dMZ_wind, dMZ_fount_ret=s["M_Z_fount"] / t_ret)
 
 
 # ---------------------------------------------------------------- gas disc
@@ -267,7 +328,7 @@ def disc_terms(s, M_halo, rvir, dM_to_ISM, dM_from_ISM, theta):
     j_halo = jnp.sqrt(2.0) * theta["lambda_spin"] * v_vir * rvir
     M_ISM = s["M_ISM"]
     # a disc without angular momentum on record (J_ISM = 0) is given the halo's
-    J_ISM = s.get("J_ISM", 0.0)
+    J_ISM = s["J_ISM"]
     j_ISM = jnp.where(J_ISM > 0.0, J_ISM / M_ISM, j_halo)
     r_half = HALF_MASS_RADII * j_ISM / (2.0 * v_vir)
     return dict(
@@ -322,138 +383,172 @@ def agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays):
 
 
 # ---------------------------------------------------------------- fluxes
-def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
-           cooling="wiersma", cooling_table=None, halo=None):
-    """All exchange terms at redshift z for the CGS state dict ``s``.
+def venting(s, e_vir, rate):
+    """(Edot_out, Mdot_out) of an over-pressurised CGM.
 
-    Mass rates are in g/s and energy rates in erg/s. ``halo``, if given, is
-    (dM_halo/dt [g/s], c_NFW) from a tabulated accretion history and replaces the
-    accretion law and the constant concentration.
+    The energy above the binding energy e_vir M_CGM leaves at ``rate`` [1/s],
+    carrying mass at the mean specific energy. Cosmic rays count half in that
+    comparison (the virial theorem weighs relativistic energy by 1 and
+    non-relativistic by 2): with E_eff = E_th + E_kin + E_CR / 2,
+    Mdot_out / M_CGM = rate max(1 - e_vir M_CGM / E_eff, 0), and every reservoir is
+    carried out with the gas, Edot_out = E_total Mdot_out / M_CGM.
     """
-    if halo is not None:
-        theta = {**theta, "c_NFW": halo[1]}
-    M_halo, M_CGM, M_ISM, M_star = s["M_halo"], s["M_CGM"], s["M_ISM"], s["M_star"]
+    E_total = s["E_th"] + s["E_kin"] + s["E_CR"]
+    E_eff = E_total - 0.5 * s["E_CR"]
+    dE_out = jnp.maximum(E_eff - e_vir * s["M_CGM"], 0.0) * rate * (E_total / E_eff)
+    return dE_out, dE_out * s["M_CGM"] / E_total
+
+
+def assemble(s, halo, spec, theta, *, e_vir, T_CGM, dE_cool, f_prevent, Z_in, t_dep,
+             eta_M, e_wind, v_B, f_th_acc, f_th_wind, R_turb, t_ff, v_support,
+             flow_turbulent, vent_rate, yield_CGM, yield_ISM, extra=None):
+    """Every exchange term, from the quantities in which the closures differ.
+
+    e_vir            binding energy of the CGM per unit mass
+    T_CGM, dE_cool   gas temperature and radiative loss rate
+    f_prevent        share of the baryonic accretion f_b Mdot_halo that arrives
+    Z_in             metal mass fraction of the accreted gas
+    t_dep, eta_M     depletion time of the ISM and mass loading of the wind
+    e_wind, v_B      wind energy per unit mass of stars formed, and the wind's
+                     Bernoulli velocity (for the fountain)
+    f_th_acc, f_th_wind   thermal shares of the accretion and wind energy
+    R_turb           eddy scale of the turbulence
+    t_ff, v_support  free-fall time of the cooling flow and the velocity against
+                     which non-thermal support is measured
+    flow_turbulent   whether turbulence supports the gas against the cooling flow
+                     and its dissipation offsets the cooling
+    vent_rate        rate at which an over-pressurised CGM vents (``venting``)
+    yield_CGM, yield_ISM  new metals per unit mass of stars formed, by destination
+    extra            further diagnostics to return
+
+    Mass rates are in g/s and energy rates in erg/s.
+    """
+    M_CGM, M_ISM = s["M_CGM"], s["M_ISM"]
     E_th, E_kin, E_CR = s["E_th"], s["E_kin"], s["E_CR"]
-    turbulent = model in ("turb", "turbcr")
-    cosmic_rays = model == "turbcr"
-    ism_metals = model != "baseline"
-
-    E_total = E_th + E_kin + E_CR
-    T_CGM = (MU / K_B) * (E_th / M_CGM)
+    E_total = jnp.maximum(E_th + E_kin + E_CR, 1e-30)
     Z_CGM = s["M_Z_CGM"] / M_CGM
-    Z_ISM = s["M_Z_ISM"] / M_ISM if ism_metals else 0.0
-    rvir = r_vir(M_halo, z, theta)
-    Tvir = T_vir(M_halo, rvir)
-    e_vir = K_B * Tvir / MU
-    eta_M, eta_E = loadings(M_halo_z0, z, theta)
+    Z_ISM = s["M_Z_ISM"] / M_ISM if spec.ism_metals else 0.0
+    rvir = halo.r_vir
 
-    dM_halo = halo_accretion(M_halo, z, theta) if halo is None else halo[0]
-    dE_cool = cooling_rate(rho_0(M_CGM, rvir, theta), rvir, T_CGM, Z_CGM, z, theta,
-                           cooling, cooling_table)
-    dM_SFR = M_ISM / t_dep(M_star, z, theta)
-    dM_wind = eta_M * dM_SFR
-    dE_SN = dM_SFR * theta["E_SN_per_mass"]
+    dM_in = theta["f_b"] * f_prevent * halo.dM_dt
+    dE_in = e_vir * dM_in
 
-    # turbulent dissipation E_kin v_turb / R_turb, and the support velocities
-    if turbulent:
-        v_turb = specific_velocity(E_kin, M_CGM)
-        dE_diss = E_kin * v_turb / (theta["R_turb_fraction"] * rvir)
-    else:
-        v_turb, dE_diss = 0.0, 0.0
-    # CR support velocity: P_cr = E_CR / (3 V) is the pressure of turbulence with
-    # v^2 = E_CR / M_CGM (turbulence: P = (2/3) E_kin / V, v_turb^2 = 2 E_kin / M_CGM)
-    v_CR = specific_velocity(0.5 * E_CR, M_CGM) if cosmic_rays else 0.0
+    # turbulent dissipation E_kin v_turb / R_turb. CR support: P_cr = E_CR / (3 V) is
+    # the pressure of turbulence with v^2 = E_CR / M_CGM
+    v_turb = specific_velocity(E_kin, M_CGM) if spec.turbulent else 0.0
+    dE_diss = E_kin * v_turb / R_turb if spec.turbulent else 0.0
+    v_CR = specific_velocity(0.5 * E_CR, M_CGM) if spec.cosmic_rays else 0.0
 
-    # cooling flow onto the ISM: M_CGM / (t_cool + t_ff); CR pressure slows the infall
-    if use_nfw_ts and turbulent:
-        v_max, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
-        tff = (r_max / v_max) * jnp.sqrt(1.0 + (v_turb ** 2 + v_CR ** 2) / v_max ** 2)
-        net_loss = dE_cool - dE_diss
-    else:
-        tff = t_ff(M_halo, rvir) * jnp.sqrt(1.0 + v_CR ** 2 / (G * M_halo / rvir))
-        net_loss = dE_cool
+    # cooling flow onto the ISM, M_CGM / (t_cool + t_ff); none while dissipation
+    # exceeds cooling
+    support = (v_turb ** 2 if flow_turbulent else 0.0) + v_CR ** 2
+    tff = t_ff * jnp.sqrt(1.0 + support / v_support ** 2)
+    net_loss = dE_cool - dE_diss if flow_turbulent else dE_cool
     t_cool = E_th / jnp.maximum(net_loss, E_th * 1e-20)
     dM_cool = M_CGM / (t_cool + tff)
 
-    # outflow of an over-pressurised CGM: the energy above virial leaves in a
-    # sound-crossing time, carrying mass at the mean specific energy. CRs count half
-    # in that comparison (the virial theorem weighs relativistic energy by 1 and
-    # non-relativistic by 2): with E_eff = E_th + E_kin + E_CR / 2 the gas leaves at
-    # Mdot_out / M_CGM = (c_s / r_vir) max(1 - e_vir M_CGM / E_eff, 0), and every
-    # reservoir is carried out with it, Edot_out = E_total Mdot_out / M_CGM.
-    E_eff = E_total - 0.5 * E_CR
-    E_excess = jnp.maximum(E_eff - e_vir * M_CGM, 0.0)
-    dE_out = E_excess * sound_speed(T_CGM) / rvir * (E_total / E_eff)
-    dM_out = dE_out * M_CGM / E_total
-
-    # preventive feedback: accretion is suppressed where the outflow carries more
-    # than alpha_prevent times the energy of the unimpeded inflow
-    dE_in_free = e_vir * theta["f_b"] * dM_halo
-    f_prevent = jnp.minimum(
-        theta["alpha_prevent"] * dE_in_free / jnp.maximum(dE_out, 1e-12 * dE_in_free + 1e-300),
-        1.0)
-    dM_in = theta["f_b"] * f_prevent * dM_halo
-    dE_in = e_vir * dM_in
-
-    # split of each energy flux between the thermal, kinetic and CR reservoirs
-    if turbulent:
-        f_acc, f_wind = theta["f_thermal_accretion"], theta["f_thermal_wind"]
-        f_th = E_th / jnp.maximum(E_total, 1e-30)
-        f_kin = E_kin / jnp.maximum(E_total, 1e-30)
-    else:
-        f_acc, f_wind, f_th, f_kin = 1.0, 1.0, 1.0, 0.0
-    v_B = jnp.sqrt(eta_E * theta["E_SN_per_mass"] / jnp.maximum(eta_M, 1e-30))
-    fount = fountain_terms(s, dM_wind, Z_ISM * dM_wind, v_B, M_halo, rvir, theta)
-    dMZ_yield_CGM = theta["eta_Z"] * theta["y_SN"] * dM_SFR
+    # star formation and winds: part falls back (fountain), part leaves the halo.
+    # The cosmic rays injected by supernovae are reduced by neither.
+    dM_SFR = M_ISM / t_dep
+    dM_wind = eta_M * dM_SFR
+    dMZ_wind = Z_ISM * dM_wind
+    dMZ_yield_CGM = yield_CGM * dM_SFR
+    fount = fountain_terms(s, dM_wind, dMZ_wind, v_B, halo.M, rvir, theta)
+    dE_wind = fount["wind_energy_factor"] * e_wind * dM_SFR
     esc = wind_escape_terms(
-        E_th + (2.0 / 3.0) * E_kin + E_CR / 3.0, dM_wind - fount["dM_fount_in"],
-        Z_ISM * dM_wind - fount["dMZ_fount_in"] + dMZ_yield_CGM,
-        fount["wind_energy_factor"] * eta_E * dE_SN, rvir, theta)
-    dE_wind = fount["wind_energy_factor"] * eta_E * dE_SN - esc["dE_wind_esc"]
-    agn = agn_terms(M_halo, dM_cool, Z_CGM, theta, cosmic_rays)
+        spec.pv_factor * E_th + (2.0 / 3.0) * E_kin + E_CR / 3.0,
+        dM_wind - fount["dM_fount_in"],
+        dMZ_wind - fount["dMZ_fount_in"] + dMZ_yield_CGM, dE_wind, rvir, theta)
+    dE_wind = dE_wind - esc["dE_wind_esc"]
+    agn = agn_terms(halo.M, dM_cool, Z_CGM, theta, spec.cosmic_rays)
     disc = disc_terms(
-        s, M_halo, rvir, dM_cool - agn["dM_BH_acc"],
+        s, halo.M, rvir, dM_cool - agn["dM_BH_acc"],
         (1.0 - theta["f_rec"]) * dM_SFR + dM_wind - fount["dM_fount_ret"], theta)
-    sigma_gas = disc["Sigma_gas"]
-    if cosmic_rays:
-        f_cal = calorimetric_fraction(sigma_gas, theta)
+    dE_out, dM_out = venting(s, e_vir, vent_rate)
+
+    if spec.cosmic_rays:
+        dE_SN = theta["E_SN_per_mass"] * dM_SFR
+        f_cal = calorimetric_fraction(disc["Sigma_gas"], theta)
         dE_wind_CR = theta["eta_CR"] * (1.0 - f_cal) * dE_SN
         # gamma rays: a third of the hadronic part of the losses inside the galaxy
         L_gamma = GAMMA_SHARE * f_cal * theta["eta_CR"] * dE_SN
-        cr = cosmic_ray_terms(E_CR, E_th, M_CGM, rvir, theta)
-        f_CR = E_CR / jnp.maximum(E_total, 1e-30)
+        cr = cosmic_ray_terms(E_CR, spec.pv_factor * E_th, M_CGM, rvir, theta)
     else:
-        dE_wind_CR, cr, f_CR = 0.0, NO_COSMIC_RAYS, 0.0
-        f_cal, L_gamma = 0.0, 0.0
+        f_cal = dE_wind_CR = L_gamma = 0.0 * dM_SFR
+        cr = dict.fromkeys(CR_TERMS, 0.0 * dM_SFR)
 
     return dict(
         # diagnostics
-        r_vir=rvir, T_vir=Tvir, T_CGM=T_CGM, Z_CGM=Z_CGM, Z_ISM=Z_ISM,
-        eta_M=eta_M, eta_E=eta_E, f_prevent=f_prevent, t_cool=t_cool, t_ff=tff,
-        v_turb=v_turb, v_CR=v_CR, f_cal=f_cal, Sigma_gas=sigma_gas, L_gamma=L_gamma,
+        r_vir=rvir, T_vir=spec.pv_factor * (spec.mu / K_B) * e_vir, T_CGM=T_CGM,
+        Z_CGM=Z_CGM, Z_ISM=Z_ISM, eta_M=eta_M, eta_E=e_wind / theta["E_SN_per_mass"],
+        f_prevent=f_prevent, t_cool=t_cool, t_ff=tff, v_turb=v_turb, v_CR=v_CR,
+        f_cal=f_cal, L_gamma=L_gamma,
+        P_cr_over_P_th=(E_CR / 3.0) / (spec.pv_factor * E_th),
         # mass
-        dM_halo=dM_halo, dM_in=dM_in, dM_cool=dM_cool, dM_SFR=dM_SFR,
+        dM_halo=halo.dM_dt, dM_in=dM_in, dM_cool=dM_cool, dM_SFR=dM_SFR,
         dM_wind=dM_wind, dM_out=dM_out,
         # energy
-        dE_in_th=f_acc * dE_in, dE_in_kin=(1.0 - f_acc) * dE_in,
-        dE_wind_th=f_wind * dE_wind, dE_wind_kin=(1.0 - f_wind) * dE_wind,
+        dE_in_th=f_th_acc * dE_in, dE_in_kin=(1.0 - f_th_acc) * dE_in,
+        dE_wind_th=f_th_wind * dE_wind, dE_wind_kin=(1.0 - f_th_wind) * dE_wind,
         dE_wind_CR=dE_wind_CR, dE_cool=dE_cool, dE_diss=dE_diss, **cr,
-        dE_out_th=f_th * dE_out, dE_out_kin=f_kin * dE_out, dE_out_CR=f_CR * dE_out,
+        dE_out_th=(E_th / E_total) * dE_out, dE_out_kin=(E_kin / E_total) * dE_out,
+        dE_out_CR=(E_CR / E_total) * dE_out,
         # metals
-        dMZ_in=theta["Z_IGM"] * dM_in, dMZ_cool=Z_CGM * dM_cool,
-        dMZ_yield_CGM=dMZ_yield_CGM,
-        dMZ_yield_ISM=((1.0 - theta["eta_Z"]) * theta["y_SN"] * dM_SFR
-                       if ism_metals else 0.0),
-        dMZ_wind=Z_ISM * dM_wind, dMZ_out=Z_CGM * dM_out,
+        dMZ_in=Z_in * dM_in, dMZ_cool=Z_CGM * dM_cool, dMZ_yield_CGM=dMZ_yield_CGM,
+        dMZ_yield_ISM=yield_ISM * dM_SFR, dMZ_wind=dMZ_wind, dMZ_out=Z_CGM * dM_out,
         dMZ_locked=Z_ISM * (1.0 - theta["f_rec"]) * dM_SFR,
-        **fount, **esc, **agn, **{k: v for k, v in disc.items() if k != "Sigma_gas"},
+        **fount, **esc, **agn, **disc, **(extra or {}),
     )
+
+
+def fluxes(z, s, M_halo_z0, theta, *, model="baseline", use_nfw_ts=False,
+           cooling="wiersma", cooling_table=None, halo=None):
+    """All exchange terms of the baseline, hybrid, turb and turbcr models at redshift
+    z for the CGS state dict ``s`` (see ``assemble``). ``halo``, if given, is
+    (dM_halo/dt [g/s], c_NFW) from a tabulated accretion history."""
+    spec = SPECS[model]
+    s = active_state(s, spec)
+    h = halo_of(s["M_halo"], z, theta, halo)
+    M_CGM = s["M_CGM"]
+    T_CGM = (MU / K_B) * (s["E_th"] / M_CGM)
+    e_vir = 0.5 * h.v_vir ** 2                  # k T_vir / mu
+    eta_M, eta_E = loadings(M_halo_z0, z, theta)
+    dE_cool = cooling_rate(rho_0(M_CGM, h.r_vir, theta), h.r_vir, T_CGM,
+                           s["M_Z_CGM"] / M_CGM, z, theta, cooling, cooling_table)
+    vent_rate = sound_speed(T_CGM) / h.r_vir    # venting in a sound-crossing time
+
+    # preventive feedback: accretion is suppressed where the outflow carries more
+    # than alpha_prevent times the energy of the unimpeded inflow
+    dE_out, _ = venting(s, e_vir, vent_rate)
+    dE_in_free = e_vir * theta["f_b"] * h.dM_dt
+    f_prevent = jnp.minimum(
+        theta["alpha_prevent"] * dE_in_free / jnp.maximum(dE_out, 1e-12 * dE_in_free + 1e-300),
+        1.0)
+
+    nfw = use_nfw_ts and spec.turbulent     # else: free fall at the mean halo density
+    if nfw:
+        v_support, r_max = nfw_vmax(h.M, h.r_vir, h.c_NFW)
+    else:
+        v_support = h.v_vir
+    e_SN = theta["E_SN_per_mass"]
+    return assemble(
+        s, h, spec, theta, e_vir=e_vir, T_CGM=T_CGM, dE_cool=dE_cool,
+        f_prevent=f_prevent, Z_in=theta["Z_IGM"], t_dep=t_dep(s["M_star"], z, theta),
+        eta_M=eta_M, e_wind=eta_E * e_SN,
+        v_B=jnp.sqrt(eta_E * e_SN / jnp.maximum(eta_M, 1e-30)),
+        f_th_acc=theta["f_thermal_accretion"] if spec.turbulent else 1.0,
+        f_th_wind=theta["f_thermal_wind"] if spec.turbulent else 1.0,
+        R_turb=theta["R_turb_fraction"] * h.r_vir,
+        t_ff=r_max / v_support if nfw else t_ff(h.M, h.r_vir), v_support=v_support,
+        flow_turbulent=nfw, vent_rate=vent_rate,
+        yield_CGM=theta["eta_Z"] * theta["y_SN"],
+        yield_ISM=(1.0 - theta["eta_Z"]) * theta["y_SN"] if spec.ism_metals else 0.0)
 
 
 def derivatives(f, theta, model="hybrid"):
     """Time derivatives of the full CGS state from the flux dict ``f``. In the
     'baseline' model the metals that cool onto the ISM are not followed further."""
-    ism_metals = model != "baseline"
+    ism_metals = SPECS[model].ism_metals
     return dict(
         M_halo=f["dM_halo"],
         M_CGM=(f["dM_in"] - f["dM_cool"] + f["dM_wind"] - f["dM_fount_in"]

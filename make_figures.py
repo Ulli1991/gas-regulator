@@ -67,8 +67,8 @@ def build_parser():
                    help="number of halo-mass points")
     # integration
     p.add_argument("--z-start", dest="z_start", type=float, default=None,
-                   help="starting redshift (default: 3; Carr+23 do not state theirs, "
-                        "and z=3 lands on the hot, Carr-consistent CGM branch)")
+                   help="starting redshift (default: 6 for fig2, fig3 and fig5, as "
+                        "Carr+23 state for their Fig. 2, and 3 for fig6)")
     p.add_argument("--rtol", type=float, default=1e-5,
                    help="ODE relative tolerance")
     p.add_argument("--atol", type=float, default=1e-5,

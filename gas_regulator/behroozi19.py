@@ -18,10 +18,11 @@ Functional form (median):
     log10(M*) = sm0 - log10(10**(-alpha*dm) + 10**(-beta*dm))
                     + gamma*exp(-0.5*(dm/delta)**2)
 
-NOTE on halo-mass definition: Behroozi's Mpeak is the *peak historical* halo mass
-using the Bryan & Norman (1998) virial overdensity. The gas-regulator model uses
-M_halo(z) with Delta_vir = 200. For z=0 central halos the difference between
-Mpeak and current M_vir is small (a few %); treat this as a first-order caveat.
+Halo-mass definition: Behroozi's Mpeak is the peak historical halo mass at the
+Bryan & Norman (1998) virial overdensity, while the model's M_halo(z) is defined at
+``Delta_vir`` = 200. ``fit.predict`` converts with ``fit.m_vir_over_m_halo`` before
+calling these functions; the difference between peak and current mass (a few per
+cent for z = 0 centrals) is not corrected.
 """
 import jax.numpy as jnp
 

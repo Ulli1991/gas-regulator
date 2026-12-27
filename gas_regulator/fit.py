@@ -43,12 +43,10 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from . import behroozi19
-from .constants import KPC, M_SUN, OMEGA_L, OMEGA_M, YEAR
-from .model import _prepare, flux_function, solve
+from .constants import OMEGA_L, OMEGA_M
+from .model import solve
 from .parameters import split_params
 
-MASS_KEYS = ("M_halo", "M_CGM", "M_ISM", "M_star", "M_Z_CGM", "M_Z_ISM", "M_fount",
-             "M_Z_fount", "M_BH")
 ACKERMANN12_NORM = 1.85e39          # erg / s
 ACKERMANN12_SLOPE = 1.16
 ACKERMANN12_SFR = 1.7 * 0.79        # Msun / yr
@@ -153,49 +151,33 @@ def predict(M_halo_z0, params=None, z_start=10.0, z=0.0, **solve_kwargs):
     if clash:
         raise ValueError(f"predict does not take {clash}: it runs the accretion law "
                          "from z_start and chooses the save points itself")
-    theta, model, use_ts, cooling, table = _prepare(params)
+    theta = split_params(params)[0]
     M = jnp.atleast_1d(jnp.asarray(M_halo_z0, dtype=jnp.float64))
     scalar = np.ndim(z) == 0
     zs = np.atleast_1d(np.asarray(z, dtype=float))
     order = np.argsort(-zs)
     if zs.max() >= z_start:
         raise ValueError("observation redshifts must be below z_start")
-    out = solve(M, z_start, float(zs.min()), params,
-                save_z=np.concatenate([[z_start], zs[order]]), **solve_kwargs)
-    rows = []
-    for j, zj in enumerate(zs[order], start=1):
-        def final_fluxes(i, j=j, zj=zj):
-            s = {k: out[k][i, j] * M_SUN for k in MASS_KEYS}
-            s.update(E_th=out["E_th"][i, j], E_kin=out["E_kin"][i, j],
-                     E_CR=out["E_CR"][i, j], J_ISM=out["J_ISM"][i, j] * M_SUN * KPC * 1e5)
-            return flux_function(model)(zj, s, M[i] * M_SUN, theta, model=model,
-                                        use_nfw_ts=use_ts, cooling=cooling,
-                                        cooling_table=table)
-
-        f = jax.vmap(final_fluxes)(jnp.arange(M.shape[0]))
-        sfr = f["dM_SFR"] / M_SUN * YEAR
-        L_gamma = f["L_gamma"] + 0.0 * sfr
-        M_star, M_ISM, M_h = out["M_star"][:, j], out["M_ISM"][:, j], out["M_halo"][:, j]
-        # P V = (2/3) E_th in fire2's convention and E_th in the others'
-        PV_th = ((2.0 / 3.0) if model.startswith("fire2") else 1.0) * out["E_th"][:, j]
-        M_vir = M_h * m_vir_over_m_halo(theta["c_NFW"], zj, theta["Delta_vir"])
-        rows.append(dict(
-            M_halo=M_h, M_star=M_star, M_ISM=M_ISM, M_CGM=out["M_CGM"][:, j],
-            M_BH=out["M_BH"][:, j], f_gas=M_ISM / M_star,
-            Z_ISM=out["Z_ISM"][:, j], Z_CGM=out["Z_CGM"][:, j], T_CGM=out["T_CGM"][:, j],
-            SFR=sfr, sSFR=sfr / M_star, L_gamma=L_gamma,
-            P_cr_over_P_th=out["E_CR"][:, j] / 3.0 / PV_th,
-            r_disc=f["r_disc"] / KPC,
-            M_star_over_smhm=M_star / behroozi19.Mstar(M_vir, zj),
-            sSFR_over_MS=sfr / main_sequence(M_star),
-            f_gas_over_relation=M_ISM / M_star / cold_gas_fraction(M_star),
-            Z_ISM_over_MZR=out["Z_ISM"][:, j] / mass_metallicity(M_star),
-            L_gamma_over_relation=L_gamma / gamma_ray_relation(sfr),
-            L_gamma_over_SFR=L_gamma / sfr,
-            success=out["success"]))
-    inverse = np.argsort(order)
-    stacked = {k: jnp.stack([r[k] for r in rows])[inverse] for k in rows[0]}
-    return {k: v[0] for k, v in stacked.items()} if scalar else stacked
+    run = solve(M, z_start, params=params, save_z=np.concatenate([[z_start], zs[order]]),
+                **solve_kwargs)
+    # (n_z, n_halo), in the order the redshifts were given
+    at = {k: jnp.swapaxes(v[:, 1:], 0, 1)[np.argsort(order)] for k, v in run.items()
+          if getattr(v, "ndim", 0) == 2}
+    zcol = jnp.asarray(zs)[:, None]
+    M_star, M_ISM, sfr, L_gamma = at["M_star"], at["M_ISM"], at["SFR"], at["L_gamma"]
+    M_vir = at["M_halo"] * m_vir_over_m_halo(theta["c_NFW"], zcol, theta["Delta_vir"])
+    out = {k: at[k] for k in ("M_halo", "M_star", "M_ISM", "M_CGM", "M_BH", "Z_ISM",
+                              "Z_CGM", "T_CGM", "L_gamma", "P_cr_over_P_th", "r_disc")}
+    out.update(
+        SFR=sfr, sSFR=sfr / M_star, f_gas=M_ISM / M_star,
+        M_star_over_smhm=M_star / behroozi19.Mstar(M_vir, zcol),
+        sSFR_over_MS=sfr / main_sequence(M_star),
+        f_gas_over_relation=M_ISM / M_star / cold_gas_fraction(M_star),
+        Z_ISM_over_MZR=at["Z_ISM"] / mass_metallicity(M_star),
+        L_gamma_over_relation=L_gamma / gamma_ray_relation(sfr),
+        L_gamma_over_SFR=L_gamma / sfr,
+        success=jnp.broadcast_to(run["success"], M_star.shape))
+    return {k: v[0] for k, v in out.items()} if scalar else out
 
 
 # ------------------------------------------------------------------ targets

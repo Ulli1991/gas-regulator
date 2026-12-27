@@ -206,13 +206,7 @@ def test_integrated_run(model):
     t = r["time"] * 3.156e16
     rows = []
     for i in range(len(t)):
-        s = {k: r.get(k, np.zeros_like(t))[i] * M_SUN for k in (
-            "M_halo", "M_CGM", "M_ISM", "M_star", "M_Z_CGM", "M_Z_ISM", "M_fount",
-            "M_Z_fount", "M_BH")}
-        s.update(E_th=r.get("E_th", r["E_CGM"])[i], E_kin=r.get("E_kin", 0 * t)[i],
-                 E_CR=r.get("E_CR", 0 * t)[i])
-        s["J_ISM"] = r["J_ISM"][i] * M_SUN * KPC * 1e5
-        f = fn(r["redshift"][i], s, 1e12 * M_SUN, theta, model=model,
+        f = fn(r["redshift"][i], physics.cgs_state(r, i), 1e12 * M_SUN, theta, model=model,
                cooling_table=r["cooling_table"])
         rows.append({k: float(f[k]) for k in ("dM_in", "dM_out", "dM_wind_esc",
                                               "dM_BH_acc", "r_disc")})

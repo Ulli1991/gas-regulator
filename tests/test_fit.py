@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from conftest import M_SUN, rel
 
-from gas_regulator import behroozi19, fire2, fit, run_single_halo
+from gas_regulator import behroozi19, fire2, fit, physics, run_single_halo
 from gas_regulator.constants import KPC, YEAR
 from gas_regulator.cooling import resolve_table_path
 from gas_regulator.parameters import split_params
@@ -125,10 +125,7 @@ def test_predict_matches_a_single_run_and_its_definitions():
         assert rel(o[k][1], r[k][-1]) < 1e-3, k
     assert rel(o["f_gas"][1], o["M_ISM"][1] / o["M_star"][1]) < 1e-12
     theta, model, _, _, table = split_params(FLAGS)
-    s = {k: r[k][-1] * M_SUN for k in r if k.startswith("M_")}
-    s.update(E_th=r["E_th"][-1], E_kin=r["E_kin"][-1], E_CR=r["E_CR"][-1],
-             J_ISM=r["J_ISM"][-1] * M_SUN * KPC * 1e5)
-    f = fire2.fluxes(0.0, s, 1e12 * M_SUN, theta, model=model,
+    f = fire2.fluxes(0.0, physics.cgs_state(r, -1), 1e12 * M_SUN, theta, model=model,
                      cooling_table=resolve_table_path(table))
     assert rel(o["SFR"][1], float(f["dM_SFR"]) / M_SUN * YEAR) < 1e-3
     assert rel(o["L_gamma"][1], float(f["L_gamma"])) < 1e-3 and o["L_gamma"][1] > 0

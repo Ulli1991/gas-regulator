@@ -1,7 +1,7 @@
 """
 Shared helpers for the Carr et al. 2023 figure orchestrators.
 
-The three supported model variants (selected by ``--model``):
+The model variants (selected by ``--model``):
   - ``baseline`` : the Carr+23 equations as published (thermal CGM, their Eq. 20 metals)
   - ``hybrid``   : baseline masses and energy with an ISM metal reservoir
   - ``turb``   : hybrid with thermal + turbulent CGM energy (inspired by Pandya+23)

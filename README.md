@@ -255,6 +255,7 @@ split into 0.1 dex per point plus the common-mode term is a choice made here.
 | 2. + M★ at z = 0.5, 1, 2 | 0.57 ± 0.07 | 8.9 ± 0.39 | −0.94 | 1.25 |
 | 3. + main sequence | 0.73 ± 0.12 | 4.2 ± 0.27 | −0.91 | 2.9 (not converged in 40 evaluations) |
 | 4. all targets; depletion time, yield and CR loss also free | 0.73 ± 0.03 | 3.9 ± 0.10 | −0.14 | 2.1 |
+| 5. fit 4 plus slopes in V_vir on depletion time and mass loading | 0.67 ± 0.04 | 3.2 ± 0.17 | −0.38 | 2.1 |
 
 In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN` =
 0.0175 (± 0.08 dex) and `Sigma_crit_CR` = 0.027 g/cm² (± 0.29 dex).
@@ -277,6 +278,13 @@ In fit 4 the other parameters are `fire_tdep_scale` = 0.31 (± 0.17 dex), `y_SN`
   - the mass-metallicity relation is too steep (−1.8σ at 1e11 M☉, +1.1σ at 1e12);
   - gas fractions are 0.3-0.5 dex below the data at every mass, which the fit
     absorbs as a −0.42 dex offset, 1.7 times that target's common-mode error.
+- **Slopes in V_vir do not repair the shape** (fit 5). `fire_tdep_slope` = 0.36 ±
+  0.37 is consistent with zero and `fire_eta_M_slope` = −0.60 ± 0.31 steepens the
+  loading mildly; χ² falls only from 52.9 to 47.8 for two more parameters, and the
+  main-sequence, metallicity and gas-fraction residuals stay where they were (the
+  gas-fraction offset grows to −0.50 dex). The specific SFR of a regulator follows
+  its inflow and winds, not its depletion time, so the misfit is one of timing:
+  dwarfs form their stars too early and massive halos are not quenched.
 - The CGM stays light: 1e10 M☉ at 1e12 M☉, against roughly 1e11 observed. It is not
   a target.
 

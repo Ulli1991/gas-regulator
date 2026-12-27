@@ -314,16 +314,18 @@ def _nuisance(targets):
 
 
 def residuals(log10_x, names, targets, params=None, z_start=10.0, offsets=None,
-              **solve_kwargs):
+              linear=(), **solve_kwargs):
     """(log10 model - log10 observed - offset) / sigma for every point of every
-    target, with parameters ``names`` set to 10**log10_x, followed by offset /
+    target, with parameters ``names`` set to 10**log10_x (or to log10_x itself for
+    the names in ``linear``), followed by offset /
     sigma_sys for every target with a common-mode error. ``offsets`` [dex] has one
     entry per such target, in order (default: zeros). A halo whose integration
     failed counts as 10 sigma off, with no gradient."""
     masses, index, zs, z_index = _layout(targets)
     sys = _nuisance(targets)
     offsets = jnp.zeros(len(sys)) if offsets is None else jnp.asarray(offsets)
-    p = {**(params or {}), **{n: 10.0 ** log10_x[i] for i, n in enumerate(names)}}
+    p = {**(params or {}), **{n: log10_x[i] if n in linear else 10.0 ** log10_x[i]
+                              for i, n in enumerate(names)}}
     obs = predict(masses, p, z_start, z=zs, **solve_kwargs)
     out = []
     for k, (t, idx, iz) in enumerate(zip(targets, index, z_index, strict=True)):
@@ -339,8 +341,10 @@ def residuals(log10_x, names, targets, params=None, z_start=10.0, offsets=None,
 class FitResult:
     names: tuple
     best: dict                  # parameter -> best-fit value
-    log10_sigma: dict           # parameter -> 1 sigma in log10, from the Fisher matrix
-    correlation: np.ndarray     # correlation matrix of the parameters (log10 space)
+    log10_sigma: dict           # parameter -> 1 sigma from the Fisher matrix: in log10,
+                                # or in the parameter's own units if it is in ``linear``
+    linear: tuple               # parameters fitted linearly
+    correlation: np.ndarray     # correlation matrix of the parameters (as fitted)
     chi2: float                 # including the priors on offsets and parameters
     chi2_start: float
     n_points: int               # data points (without prior terms)
@@ -356,13 +360,16 @@ class FitResult:
 
 
 def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=40,
-        **solve_kwargs):
+        linear=(), **solve_kwargs):
     """Fit the parameters in ``free`` to ``targets``.
 
-    free : dict name -> (lower, upper) bounds; all must be positive, and are fitted
-        in log10. Each starts from its value in ``params`` (or its default).
-    priors : dict name -> sigma [dex] of a Gaussian prior on log10 of that parameter,
-        centred on its start value.
+    free : dict name -> (lower, upper) bounds. Parameters are fitted in log10 and
+        must have positive bounds, except those named in ``linear``. Each starts
+        from its value in ``params`` (or its default).
+    linear : names of free parameters fitted linearly (slopes, which can be zero or
+        negative).
+    priors : dict name -> sigma of a Gaussian prior centred on the start value: in
+        dex, or in the parameter's own units if it is in ``linear``.
     Returns a ``FitResult``. The covariance is the inverse of J^T J at the best fit
     (J the Jacobian of the residuals, priors and offsets included, the offsets then
     marginalised): a local, Gaussian estimate that ignores model inadequacy and any
@@ -379,17 +386,25 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
     start = np.array([float({**default_params, **params}[n]) for n in names])
     lo = np.array([free[n][0] for n in names], dtype=float)
     hi = np.array([free[n][1] for n in names], dtype=float)
-    if np.any(lo <= 0) or np.any(start <= lo) or np.any(start >= hi):
+    linear = tuple(linear)
+    if set(linear) - set(names):
+        raise ValueError("linear can only name free parameters")
+    is_lin = np.array([n in linear for n in names])
+    if np.any(lo[~is_lin] <= 0) or np.any(start <= lo) or np.any(start >= hi):
         raise ValueError("bounds must be positive and strictly contain the start values")
+
+    def to_x(v):
+        return np.where(is_lin, v, np.log10(np.where(is_lin, 1.0, v)))
+
     solve_kwargs = {"forward_mode": True, **solve_kwargs}
     n_par, n_off = len(names), len(_nuisance(targets))
-    x0 = np.concatenate([np.log10(start), np.zeros(n_off)])
+    x0 = np.concatenate([to_x(start), np.zeros(n_off)])
     prior_idx = jnp.asarray([names.index(n) for n in priors], dtype=int)
     prior_sig = jnp.asarray([priors[n] for n in priors], dtype=jnp.float64)
 
     def res(x):
         r = residuals(x[:n_par], names, targets, params, z_start, offsets=x[n_par:],
-                      **solve_kwargs)
+                      linear=linear, **solve_kwargs)
         return jnp.concatenate([r, (x[prior_idx] - x0[prior_idx]) / prior_sig])
 
     exact = jax.jacfwd(res)
@@ -416,8 +431,8 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
 
     r0 = np.asarray(res(jnp.asarray(x0)))
     sol = least_squares(lambda x: np.asarray(res(jnp.asarray(x))), x0, jac=jac,
-                        bounds=(np.concatenate([np.log10(lo), np.full(n_off, -np.inf)]),
-                                np.concatenate([np.log10(hi), np.full(n_off, np.inf)])),
+                        bounds=(np.concatenate([to_x(lo), np.full(n_off, -np.inf)]),
+                                np.concatenate([to_x(hi), np.full(n_off, np.inf)])),
                         max_nfev=max_evaluations, x_scale=1.0)
     J = sol.jac
     cov = np.linalg.pinv(J.T @ J)[:n_par, :n_par]
@@ -427,12 +442,14 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
     for t in targets:
         per_target[t.name] = (np.asarray(t.M_halo), sol.fun[k:k + len(t.M_halo)])
         k += len(t.M_halo)
-    best = {n: float(10.0 ** v) for n, v in zip(names, sol.x[:n_par], strict=True)}
+    best = {n: float(v if n in linear else 10.0 ** v)
+            for n, v in zip(names, sol.x[:n_par], strict=True)}
     pred = {key: np.asarray(v) for key, v in
             predict(masses, {**params, **best}, z_start, **solve_kwargs).items()}
     chi2 = float(np.sum(sol.fun ** 2))
     return FitResult(
         names=names, best=best, log10_sigma=dict(zip(names, sig, strict=True)),
+        linear=linear,
         correlation=cov / np.outer(sig, sig), chi2=chi2,
         chi2_start=float(np.sum(r0 ** 2)), n_points=k,
         reduced_chi2=chi2 / max(k - n_par, 1), per_target=per_target,
@@ -441,6 +458,6 @@ def fit(targets, free, params=None, z_start=10.0, priors=None, max_evaluations=4
         predictions=pred, success=bool(sol.success), message=str(sol.message),
         n_evaluations=int(sol.nfev),
         jacobian="finite differences" if used["finite differences"] else "exact",
-        at_bound=tuple(n for n, v, a, b in zip(names, sol.x[:n_par], np.log10(lo),
-                                               np.log10(hi), strict=True)
+        at_bound=tuple(n for n, v, a, b in zip(names, sol.x[:n_par], to_x(lo),
+                                               to_x(hi), strict=True)
                        if min(v - a, b - v) < 1e-6))

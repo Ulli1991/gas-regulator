@@ -265,11 +265,12 @@ def fluxes(z, s, M_halo_z0, theta, *, cooling="wiersma", cooling_table=None,
     v_vir = jnp.sqrt(G * M_halo / rvir)
     _, r_max = nfw_vmax(M_halo, rvir, theta["c_NFW"])
     fit = fire2_fits(v_vir, z, age_of_z(z), rvir, r_max)
+    tilt = v_vir / (theta["fire_slope_pivot"] * 1e5)    # extra power laws in V_vir
     return closure(
         s, M_halo=M_halo, rvir=rvir, c_NFW=theta["c_NFW"],
         dM_gross=halo_accretion(M_halo, z, theta) if halo is None else halo[0], z=z,
-        t_dep=theta["fire_tdep_scale"] * fit["t_dep"],
-        eta_M=theta["fire_eta_M_scale"] * fit["eta_M"],
+        t_dep=theta["fire_tdep_scale"] * tilt ** theta["fire_tdep_slope"] * fit["t_dep"],
+        eta_M=theta["fire_eta_M_scale"] * tilt ** theta["fire_eta_M_slope"] * fit["eta_M"],
         v_B=theta["fire_vB_scale"] * fit["v_B"], Z_in=fit["Z_in"],
         f_prev=fit["f_prev"], f_uv=f_UV(M_halo, z),
         f_th_acc=fit["f_th_acc"], f_th_wind=fit["f_th_wind"],

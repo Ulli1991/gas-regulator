@@ -243,15 +243,18 @@ def test_fluxes_evaluate_the_fits_for_the_model_halo():
         z, s = random_state(RNG)
         s = restrict(s, "fire2")
         theta = theta_of(model="fire2", fire_eta_M_scale=1.3, fire_vB_scale=0.8,
-                         fire_tdep_scale=2.0)
+                         fire_tdep_scale=2.0, fire_tdep_slope=1.5,
+                         fire_eta_M_slope=-0.7, fire_slope_pivot=90.0)
         f = fire2.fluxes(z, s, s["M_halo"], theta, cooling="simple")
         rvir = float(physics.r_vir(s["M_halo"], z, theta))
         v_vir = np.sqrt(G * s["M_halo"] / rvir)
         t = float(gas_regulator.cosmology.age_of_z(z))
         r_max = 2.16 * rvir / theta["c_NFW"]
         fit = fire2.fire2_fits(v_vir, z, t, rvir, r_max)
-        assert rel(float(f["eta_M"]), 1.3 * float(fit["eta_M"])) < 1e-10
-        assert rel(float(f["dM_SFR"]), s["M_ISM"] / (2.0 * float(fit["t_dep"]))) < 1e-10
+        tilt = v_vir / 90e5         # extra power laws in V_vir / (90 km/s)
+        assert rel(float(f["eta_M"]), 1.3 * tilt ** -0.7 * float(fit["eta_M"])) < 1e-10
+        assert rel(float(f["dM_SFR"]),
+                   s["M_ISM"] / (2.0 * tilt ** 1.5 * float(fit["t_dep"]))) < 1e-10
         assert rel(float(f["dE_wind_th"] + f["dE_wind_kin"]),
                    float(f["dM_wind"]) * (0.8 * float(fit["v_B"])) ** 2) < 1e-10
         assert rel(float(f["R_turb"]),

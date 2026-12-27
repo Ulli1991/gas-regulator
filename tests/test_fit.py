@@ -186,3 +186,22 @@ def test_residuals_offsets_priors_and_recovery_of_a_known_parameter():
     assert rel(pinned.best["fire_vB_scale"], 1.1) < 1e-5
     with pytest.raises(ValueError, match="priors"):
         fit.fit(t[:1], {"fire_vB_scale": (0.3, 3.0)}, FLAGS, priors={"y_SN": 0.3})
+    with pytest.raises(ValueError, match="linear"):
+        fit.fit(t[:1], {"fire_vB_scale": (0.3, 3.0)}, FLAGS, linear=("y_SN",))
+
+
+@pytest.mark.slow
+def test_linear_parameters_can_be_negative():
+    """A slope fitted linearly is recovered at a negative value from a start at 0."""
+    M = np.array([1e10, 1e11, 1e12])
+    truth = fit.predict(M, {**FLAGS, "fire_eta_M_slope": -0.6}, z_start=6.0)
+    t = [fit.Target("stars", "M_star", tuple(M),
+                    tuple(np.log10(np.asarray(truth["M_star"]))), 0.1)]
+    res = np.asarray(fit.residuals(np.array([-0.6]), ("fire_eta_M_slope",), t, FLAGS, 6.0,
+                                   linear=("fire_eta_M_slope",)))
+    assert np.max(np.abs(res)) < 1e-6
+    out = fit.fit(t, {"fire_eta_M_slope": (-3.0, 3.0)}, FLAGS, z_start=6.0,
+                  linear=("fire_eta_M_slope",))
+    assert out.linear == ("fire_eta_M_slope",) and out.at_bound == ()
+    assert abs(out.best["fire_eta_M_slope"] + 0.6) < 0.01
+    assert out.chi2 < 1e-3 * out.chi2_start

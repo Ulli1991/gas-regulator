@@ -17,6 +17,7 @@ ACTIVE_IN = {
     "alpha_cool_high": "simple", "T_transition": "simple",
     "fire_tdep_scale": "fire2", "fire_eta_M_scale": "fire2", "fire_vB_scale": "fire2",
     "fire_Rturb_pivot": "fire2", "fire_Rturb_slope": "fire2",
+    "fire_tdep_slope": "fire2", "fire_eta_M_slope": "fire2", "fire_slope_pivot": "fire2",
 }
 VARIANT = {
     "hybrid": dict(model="hybrid", use_nfw_ts=False, cooling="wiersma"),
@@ -41,7 +42,8 @@ def test_every_numeric_parameter_changes_the_right_hand_side(key):
     rng = np.random.default_rng(3)
     base = {**default_params, "eta_E_gamma": 0.3, "eta_M_beta": 0.5, "f_CGM_init": 0.5,
             "f_fountain": 0.2, "f_fountain_wind": 0.5, "kappa_CR_slope": 0.5,
-            "wind_escape": 0.6, "f_BH": 1e-3}
+            "wind_escape": 0.6, "f_BH": 1e-3, "fire_tdep_slope": 0.5,
+            "fire_eta_M_slope": -0.5}
     moved = False
     for hot in (True, False, True, False):
         z, s = random_state(rng, hot=hot)
